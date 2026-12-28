@@ -52,6 +52,9 @@ Status: all planned features are implemented. Final release verification remains
 - The saved Helm release values now match the running deployment, with permission preparation disabled for GreptimeDB because it runs as root on this cluster.
 - Helm chart `pertisk-monitoring` 0.1.1 was published to https://charts.tools.thaidevops.co with image `lab-amd64-6`. The downloaded chart matches the uploaded package. The browser displays the initial administrator setup page through the ingress after the upgrade.
 
+- On 2026-12-28, all six lab nodes and all eight pods in the existing monitoring deployment were ready without restarts. All six agents delivered telemetry over HTTP/3. The server logged intermittent GreptimeDB timeouts and retried those requests. The main dashboard still required initial administrator setup.
+- An isolated five-minute test on the lab cluster, through the `pertisk-proxy` ingress, stored 300,000 records at 1,000 records per second: 100,000 logs and 200,000 metrics. All 500 batches succeeded without retries. All 506 concurrent queries succeeded, with p95 latency of 234.7 ms. Agents on all six nodes collected logs and metrics without dropping records. After replacing the test server and database pods, all test records, the saved dashboard, and the administrator session remained. The browser signed in to this isolated dashboard, searched the retained logs, and displayed the saved dashboard. The isolated test deployment was then removed.
+
 ## Remaining release checks
 
 1. Run longer endurance tests and, if needed, repeat disk exhaustion testing on a physical disk. Bounded filesystem tests passed.

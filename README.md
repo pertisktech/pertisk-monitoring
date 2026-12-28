@@ -112,6 +112,15 @@ Set `PERTISK_TEST_GREPTIME_URL` to a disposable GreptimeDB instance to run stora
 
 To measure ingestion throughput on a test server, set `PERTISK_INGEST_TOKEN` and run `python3 scripts/load-test.py --url https://localhost:8443 --ca-cert .data/tls/cert.pem`. Add `--duration 180 --rate 2000` to send approximately 2,000 records per second for three minutes. Set `PERTISK_SESSION_COOKIE` to a dashboard session cookie to measure concurrent log and metric queries. Add `--mix target` to send one log per two metrics; for example, `--duration 180 --rate 30000 --batch-size 3000 --concurrency 12 --mix target` targets 10,000 logs and 20,000 metrics per second.
 
+To run an isolated endurance test on macOS or Linux with Docker, build the release binaries and run:
+
+```sh
+cargo build --release --locked -p pertisk-server -p pertisk-agent
+python3 scripts/test-endurance.py --duration 900 --rate 2000
+```
+
+The test starts local server and agent processes and a disposable GreptimeDB container with persistent storage and synchronous WAL writes. It sends logs, metrics, and events while querying the API and reading live logs. One agent uses HTTP/3 and another uses HTTPS fallback. After each of three load phases, the test forcibly stops the server, the database, and finally both, then verifies stored telemetry, the administrator session, dashboard metadata, and agent recovery. Resource samples, process logs, and a JSON report are saved in `.data/endurance/`. The test removes its containers, volume, and processes when it finishes.
+
 To run the browser matrix, install Playwright and its Chromium browser, then run:
 
 ```sh
@@ -120,6 +129,6 @@ PERTISK_BROWSER_CREDENTIALS=.data/kind/test-admin.json \
 node scripts/test-browser.cjs
 ```
 
-The credentials file contains `username` and `password`. The test visits every dashboard page on desktop and mobile in both themes and requires the local sample logs. Set `PERTISK_BROWSER_ENGINES=chromium,firefox,webkit` to test additional engines. For a local server with a self-signed certificate, set `PERTISK_BROWSER_IGNORE_HTTPS_ERRORS=1`. Screenshots and results are saved in `.data/browser`.
+The credentials file contains `username` and `password`. The test visits every dashboard page on desktop and mobile in both themes and searches for the local sample logs. Set `PERTISK_BROWSER_SEARCH` to text present in the logs when testing another environment. Set `PERTISK_BROWSER_ENGINES=chromium,firefox,webkit` to test additional engines. For a local server with a self-signed certificate, set `PERTISK_BROWSER_IGNORE_HTTPS_ERRORS=1`. Screenshots and results are saved in `.data/browser`.
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes and [tasks/progress.md](tasks/progress.md) for implementation status.

@@ -35,4 +35,5 @@
 ### Changed
 
 - Size bundled GreptimeDB buffers and caches according to the container memory limit.
+- Add an isolated endurance test that records resource usage and verifies recovery after server and database crashes.
 - Add retention and browser matrix tests and extend the load test to run for a specified duration.

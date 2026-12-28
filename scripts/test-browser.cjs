@@ -20,6 +20,7 @@ const credentialsFile = process.env.PERTISK_BROWSER_CREDENTIALS ||
   path.resolve(__dirname, "../.data/kind/test-admin.json");
 const output = path.resolve(process.env.PERTISK_BROWSER_OUTPUT || path.resolve(__dirname, "../.data/browser"));
 const engines = (process.env.PERTISK_BROWSER_ENGINES || "chromium").split(",");
+const searchText = process.env.PERTISK_BROWSER_SEARCH || "Sample HTTP request";
 const routes = ["/", "/nodes", "/workloads", "/hardware", "/performance", "/logs", "/events", "/dashboards", "/alerts", "/settings"];
 const viewports = {
   desktop: { width: 1440, height: 900 },
@@ -81,22 +82,22 @@ async function main() {
                 await settle(page);
                 if (route === "/logs") {
                   const input = page.getByRole("textbox", { name: "Search logs" });
-                  await input.fill("Sample HTTP request");
+                  await input.fill(searchText);
                   await Promise.all([
                     page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/logs/search"),
                     page.getByRole("button", { name: "Search", exact: true }).click(),
                   ]);
                   await settle(page);
-                  const matches = page.getByText(/Sample HTTP request/).filter({ visible: true });
+                  const matches = page.getByText(searchText).filter({ visible: true });
                   if ((await matches.count()) === 0) errors.push("Log search returned no sample messages");
 
                   await input.fill("pertisk-no-matching-log-9f83a7");
                   await page.getByRole("button", { name: "Search", exact: true }).click();
                   await page.getByText("No logs match these filters.").waitFor({ timeout: 10000 });
 
-                  await input.fill("Sample HTTP request");
+                  await input.fill(searchText);
                   await page.getByRole("button", { name: "Search", exact: true }).click();
-                  await page.getByText(/Sample HTTP request/).first().waitFor({ timeout: 10000 });
+                  await page.getByText(searchText).first().waitFor({ timeout: 10000 });
                 }
 
                 const state = await page.evaluate(() => ({
