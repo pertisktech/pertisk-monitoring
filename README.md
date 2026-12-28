@@ -13,15 +13,16 @@ For a complete local Kubernetes installation, run `scripts/kind.sh up`. See [dep
 Install the published Helm chart and container image:
 
 ```sh
+VERSION="$(python3 scripts/version.py)"
 helm repo add pertisk https://charts.tools.thaidevops.co --force-update
 helm repo update pertisk
 helm --kubeconfig "$MONITORING_KUBECONFIG" --kube-context "$MONITORING_CONTEXT" \
   upgrade --install pertisk-monitoring pertisk/pertisk-monitoring \
-  --version 0.1.0 --namespace pertisk-monitoring --create-namespace \
+  --version "$VERSION" --namespace pertisk-monitoring --create-namespace \
   --wait --timeout 10m
 ```
 
-Set `MONITORING_KUBECONFIG` and `MONITORING_CONTEXT` to the target cluster. Specify version `0.1.0` explicitly because the chart repository also contains an earlier lab chart, `0.1.1`. See [deployment documentation](docs/deployment.md#install-with-helm) for retrieving the administrator setup token and CA certificate.
+Set `MONITORING_KUBECONFIG` and `MONITORING_CONTEXT` to the target cluster. Release images support linux/amd64 and linux/arm64. See [deployment documentation](docs/deployment.md#install-with-helm) for retrieving the administrator setup token and CA certificate.
 
 Downloadable server and agent binaries are available from [GitHub releases](https://github.com/pertisktech/pertisk-monitoring/releases). Verify downloaded files with `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS.
 

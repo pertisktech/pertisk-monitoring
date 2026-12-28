@@ -61,7 +61,14 @@ def version_key(version):
     return tuple(int(part) for part in version.split("."))
 
 
+def git_version():
+    output = run([sys.executable, ROOT / "scripts" / "version.py"]).stdout.strip()
+    return output or None
+
+
 def published_chart(temp, requested):
+    if requested:
+        requested = requested[1:] if requested.startswith("v") else requested
     with urllib.request.urlopen(CHART_REPO + "/index.yaml", timeout=30) as response:
         index = response.read().decode()
     # The index is YAML. Convert it through Helm to avoid additional dependencies.
@@ -189,7 +196,7 @@ def main():
     parser.add_argument("--namespace", default=RELEASE)
     parser.add_argument("--cluster-id", help="Cluster identifier for a new installation")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--version", help="Published Helm chart version")
+    source.add_argument("--version", help="Published Helm chart version; defaults to the current Git tag")
     source.add_argument("--chart", help="Use a local chart directory or package")
     parser.add_argument("-f", "--values", action="append", default=[],
                         help="Additional values file for cluster-specific overrides")
@@ -224,17 +231,21 @@ def main():
     with tempfile.TemporaryDirectory(prefix="pertisk-deploy-") as directory:
         temp = Path(directory)
         values = read_yaml(ROOT / "deploy" / "lab-common-values.yaml", temp)
+        tagged_version = git_version()
         if args.chart:
             chart = Path(args.chart).expanduser().resolve()
-            shown = temp / "local-chart-values.yaml"
-            shown.write_text(run(["helm", "show", "values", chart]).stdout)
-            image = read_yaml(shown, temp).get("image", {})
-            tag = str(image.get("tag") or "")
-            if tag:
-                values["image"]["tag"] = tag
+            if tagged_version:
+                values["image"]["tag"] = tagged_version
+            else:
+                shown = temp / "local-chart-values.yaml"
+                shown.write_text(run(["helm", "show", "values", chart]).stdout)
+                image = read_yaml(shown, temp).get("image", {})
+                tag = str(image.get("tag") or "")
+                if tag:
+                    values["image"]["tag"] = tag
         else:
-            chart, tag = published_chart(temp, args.version)
-            values["image"]["tag"] = tag
+            chart, tag = published_chart(temp, args.version or tagged_version)
+            values["image"]["tag"] = tagged_version if tagged_version and not args.version else tag
 
         nodes = get("nodes")["items"]
         by_name = {n["metadata"]["name"]: n for n in nodes}

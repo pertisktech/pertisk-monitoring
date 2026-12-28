@@ -61,11 +61,22 @@ endif
 clean-tag: retag
 # Docker images and Helm charts.
 IMAGE ?= registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring
-VERSION ?= $(shell awk '/^version:/ {print $$2; exit}' deploy/helm/pertisk-monitoring/Chart.yaml)
+CHART_VERSION := $(shell awk '/^version:/ {print $$2; exit}' deploy/helm/pertisk-monitoring/Chart.yaml)
+GIT_VERSION := $(shell python3 scripts/version.py)
+VERSION ?= $(if $(GIT_VERSION),$(GIT_VERSION),$(CHART_VERSION))
 RELEASE_DIR ?= dist/release
 HELM_CHART_REPO_URL ?= https://charts.tools.thaidevops.co
 
-.PHONY: docker docker-push docker-multi package-helm helm-package release-helm publish-helm release
+.PHONY: version docker docker-push docker-multi package-helm helm-package release-helm publish-helm release deploy-lab
+
+version:
+	@echo "$(VERSION)"
+
+deploy-lab:
+ifndef KUBECONFIG
+	$(error KUBECONFIG is not set. Usage: make deploy-lab KUBECONFIG=/path/to/kubeconfig)
+endif
+	python3 scripts/deploy-lab.py --kubeconfig "$(KUBECONFIG)" --version "$(VERSION)" $(ARGS)
 
 docker:
 	VERSION="$(VERSION)" IMAGE="$(IMAGE)" PLATFORMS="$(PLATFORMS)" PUSH=0 \

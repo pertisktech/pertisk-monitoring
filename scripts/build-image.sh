@@ -7,7 +7,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-VERSION="${VERSION:-${1:-dev}}"
+if [ -z "${VERSION:-}" ]; then
+  if [ -n "${1:-}" ]; then
+    VERSION="$1"
+  else
+    VERSION="$(python3 "$ROOT/scripts/version.py")"
+    VERSION="${VERSION:-dev}"
+  fi
+fi
 VERSION="${VERSION#v}"
 IMAGE="${IMAGE:-registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring}"
 PUSH="${PUSH:-0}"

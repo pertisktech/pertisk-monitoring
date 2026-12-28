@@ -2,8 +2,10 @@
 # scripts/deploy-lab.py fills in the cluster name, storage nodes, and network addresses.
 image:
   repository: registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring
-  tag: "0.1.0"
-  pullPolicy: IfNotPresent
+  # Use the image version defined by the selected Helm chart.
+  tag: ""
+  # Pull updated images when a lab release tag is republished.
+  pullPolicy: Always
 
 enableServiceLinks: true
 

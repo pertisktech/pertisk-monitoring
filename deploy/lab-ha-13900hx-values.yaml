@@ -1,6 +1,7 @@
 image:
   repository: registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring
-  tag: "0.1.0"
+  # Use the image version defined by the selected Helm chart.
+  tag: ""
   pullPolicy: Always
 
 clusterId: lab-ha-13900hx

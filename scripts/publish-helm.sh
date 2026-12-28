@@ -7,7 +7,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHART="$ROOT/deploy/helm/pertisk-monitoring"
 REPO_URL="${HELM_CHART_REPO_URL:-https://charts.tools.thaidevops.co}"
 REPO_URL="${REPO_URL%/}"
-VERSION="${VERSION:-$(awk '/^version:/ {print $2; exit}' "$CHART/Chart.yaml")}"
+if [ -z "${VERSION:-}" ]; then
+  VERSION="$(python3 "$ROOT/scripts/version.py")"
+  VERSION="${VERSION:-$(awk '/^version:/ {print $2; exit}' "$CHART/Chart.yaml")}"
+fi
+VERSION="${VERSION#v}"
 RELEASE_DIR="${RELEASE_DIR:-$ROOT/dist}"
 
 if [[ "${PACKAGE_ONLY:-0}" != 1 && -z "${HELM_CHART_TOKEN:-}" ]]; then
@@ -22,6 +26,9 @@ helm template pertisk-monitoring "$CHART" --namespace pertisk-monitoring >/dev/n
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+
+IMAGE_TAG="${IMAGE_TAG:-$VERSION}"
+IMAGE_TAG="${IMAGE_TAG#v}"
 
 if [[ -n "${IMAGE_REPOSITORY:-}" || -n "${IMAGE_TAG:-}" ]]; then
   cp -R "$CHART" "$WORK/pertisk-monitoring"
@@ -51,6 +58,7 @@ path.write_text("".join(lines))
 PY
 fi
 
+APP_VERSION="${APP_VERSION:-$VERSION}"
 if [[ -n "${APP_VERSION:-}" ]]; then
   helm package "$CHART" --version "$VERSION" --app-version "$APP_VERSION" --destination "$WORK"
 else

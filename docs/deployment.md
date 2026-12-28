@@ -88,9 +88,9 @@ kubectl --kubeconfig "$MONITORING_KUBECONFIG" --context "$MONITORING_CONTEXT" \
 
 ### Deploy to AMD64 or ARM64 lab clusters
 
-Release images contain both linux/amd64 and linux/arm64. Use the same image tag, such as `0.1.0`, on either architecture.
+Release images contain both linux/amd64 and linux/arm64. Use the same image tag on either architecture. Leave `image.tag` empty in shared values files so that the selected Helm chart determines the image version during a direct Helm installation.
 
-For pertisk-kos lab clusters, the following script uses `deploy/lab-common-values.yaml` and discovers the cluster name, worker nodes, Kubernetes API addresses, and DNS settings. It selects the newest published chart that uses a multi-architecture release image and preserves existing host storage nodes and ingress settings during upgrades.
+For pertisk-kos lab clusters, the following script uses `deploy/lab-common-values.yaml` and discovers the cluster name, worker nodes, Kubernetes API addresses, and DNS settings. It selects the published chart and image matching the highest release tag reachable from the current Git commit, and preserves existing host storage nodes and ingress settings during upgrades.
 
 ```sh
 python3 scripts/deploy-lab.py --kubeconfig /Users/nat/.kube/lab-ha-orion.yaml --dry-run
@@ -100,7 +100,7 @@ python3 scripts/deploy-lab.py --kubeconfig /Users/nat/.kube/lab-ha-13900hx.yaml
 
 If pertisk-kos retains removed containers, volumes, mounts, or probes during an upgrade, the script recreates the affected workload controllers. Data in host directories is preserved.
 
-Pass `-f custom-values.yaml` to configure ingress or other cluster-specific settings. Use `--version` to select a published chart or `--chart deploy/helm/pertisk-monitoring` to deploy the local chart. The script uses host directories because these lab clusters do not provision volumes through their NFS StorageClass. If an existing installation stores data in PVCs, copy that data to the host directories before switching.
+Pass `-f custom-values.yaml` to configure ingress or other cluster-specific settings. Use `--version` to select a different published chart or `--chart deploy/helm/pertisk-monitoring` to deploy the local chart. The script uses host directories because these lab clusters do not provision volumes through their NFS StorageClass. If an existing installation stores data in PVCs, copy that data to the host directories before switching.
 
 ### Credentials and TLS
 
@@ -319,23 +319,23 @@ Configure these GitHub secrets for the repository. Private repositories in organ
 Optional repository variables `CONTAINER_REGISTRY`, `MONITORING_IMAGE`, and `HELM_CHART_REPO_URL` override the default publishing destinations.
 
 ```sh
+VERSION="$(python3 scripts/version.py)"
 helm repo add pertisk https://charts.tools.thaidevops.co --force-update
 helm repo update pertisk
 helm --kubeconfig "$MONITORING_KUBECONFIG" --kube-context "$MONITORING_CONTEXT" \
   upgrade --install pertisk-monitoring pertisk/pertisk-monitoring \
-  --version 0.1.0 --namespace pertisk-monitoring --create-namespace
+  --version "$VERSION" --namespace pertisk-monitoring --create-namespace
 ```
 
-Chart version `0.1.1` was published earlier for the lab deployment. Specify `--version 0.1.0` to install the first multi-architecture release, and use `0.1.2` or later for the next release so that Helm selects it as the newest chart.
-
-To build and package locally:
+To build and package locally, the Make targets and build scripts use the highest release tag reachable from the current Git commit. Both `0.1.2` and `v0.1.2` produce version `0.1.2`. If multiple release tags point to the same commit, the highest version is selected. Pass `VERSION=...` to override the detected version.
 
 ```sh
-make docker VERSION=0.1.2
-make package-helm VERSION=0.1.2
+make version
+make docker
+make package-helm
 ```
 
-After logging in to the container registry, `make docker-push VERSION=0.1.2` builds and pushes both architectures. With the chart repository credentials set, `make release-helm VERSION=0.1.2` publishes the chart.
+After logging in to the container registry, `make docker-push` builds and pushes both architectures. With the chart repository credentials set, `make release-helm` publishes the chart.
 
 ## Troubleshooting
 
