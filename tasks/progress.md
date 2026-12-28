@@ -38,6 +38,8 @@ Status: all planned features are implemented. Final release verification remains
 
 - Automatic metric queries now use rollups for ranges of at least 15 minutes when the total volume exceeds 100,000 samples. This also helps sparse metrics, because raw queries scan every metric in the time range. On the local kind cluster with default resources, one-hour load-test queries for average, sum, and rate completed in 39–84 ms, compared with 2.7, 3.8, and 13.0 seconds previously using raw data. Five concurrent dashboard metric queries completed in 0.7–1.4 seconds. Chromium loaded the hardware page with seven charts and the performance page with four charts without API errors; the full browser check took 17 seconds, compared with 96 seconds when only dense metrics used rollups. Of 48 metric and performance requests during that check, median latency was 693 ms and p95 was 2,583 ms. All four storage integration tests and Clippy passed.
 
+- A Trivy filesystem scan reported no vulnerabilities in `Cargo.lock` or `web/package-lock.json`, excluding development and test dependencies.
+
 - The Helm chart now runs a disk monitor beside GreptimeDB, so the server can stop ingestion when the separate database volume is low on space. `scripts/test-disk.py` filled disposable server and database tmpfs filesystems below the threshold and then completely. The server rejected ingestion with HTTP 503, existing logs remained readable, and ingestion recovered after freeing space. The local kind deployment displayed both volumes in the browser on desktop and mobile. Rust workspace tests and Clippy passed.
 
 - `scripts/test-endurance.py` passed a local 15-minute endurance test using release binaries on macOS, with GreptimeDB limited to 1 CPU and 2 GiB and synchronous WAL writes enabled. It stored 1,804,495 records at 2,004.9 records per second: 599,500 logs, 1,199,000 metrics, and 5,995 events. Ingestion during the load phases required no retries. All 2,110 concurrent queries outside planned crashes succeeded; p95 latency was 216.2 ms for logs, 406.6 ms for metrics, and 44.1 ms for events. The live stream received 601,600 logs without lag. Both the HTTP/3 and HTTPS agents delivered all 952 generated log messages each, without duplicates or dropped records.
@@ -58,12 +60,18 @@ Status: all planned features are implemented. Final release verification remains
 - On 2026-12-28, all six lab nodes and all eight pods in the existing monitoring deployment were ready without restarts. All six agents delivered telemetry over HTTP/3. The server logged intermittent GreptimeDB timeouts and retried those requests. The main dashboard still required initial administrator setup.
 - An isolated five-minute test on the lab cluster, through the `pertisk-proxy` ingress, stored 300,000 records at 1,000 records per second: 100,000 logs and 200,000 metrics. All 500 batches succeeded without retries. All 506 concurrent queries succeeded, with p95 latency of 234.7 ms. Agents on all six nodes collected logs and metrics without dropping records. After replacing the test server and database pods, all test records, the saved dashboard, and the administrator session remained. The browser signed in to this isolated dashboard, searched the retained logs, and displayed the saved dashboard. The isolated test deployment was then removed.
 
+- Helm release revision 13 upgraded the lab to the published `pertisk-monitoring` 0.1.0 chart and image. All eight pods are ready, and the database disk monitor responds to authenticated requests from the server. Existing logs, metrics, events, server metadata, and Secrets were retained. All six nodes resumed sending logs and metrics.
+
+## Published release
+
+- The `0.1.0` tag published a [GitHub release](https://github.com/pertisktech/pertisk-monitoring/releases/tag/0.1.0), a multi-architecture linux/amd64 and linux/arm64 image, and Helm chart 0.1.0. Downloaded release files match their SHA-256 checksums, and the binary archives contain the expected architectures and dashboard.
+- The earlier lab chart remains published as version 0.1.1. Install 0.1.0 explicitly, or publish 0.1.2 or later for subsequent releases.
+
 ## Remaining release checks
 
 1. If needed, run an endurance test lasting several hours or at the maximum target ingestion rate, and repeat disk exhaustion testing on a physical disk. The 15-minute endurance test at 2,000 records per second and the bounded filesystem tests passed.
 2. Create the initial administrator on the lab dashboard and verify authenticated dashboard views through the ingress.
-3. Publish a version tag to run the multi-architecture release workflow.
-4. Deploy database disk monitoring to the lab cluster and publish an updated Helm chart.
+3. Publish the next release as 0.1.2 or later so that the default Helm installation selects a multi-architecture release.
 
 ## Confirmed decisions
 

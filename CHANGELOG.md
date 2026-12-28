@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — Unreleased
+## 0.1.0 — 2026-12-28
 
 ### Added
 
@@ -34,6 +34,7 @@
 
 ### Changed
 
+- Add a shared deployment script for AMD64 and ARM64 lab clusters and use the multi-architecture release image as the Helm chart default.
 - Publish tagged releases, with or without a `v` prefix, as multi-architecture Docker images to `registry.tools.thaidevops.co` and as Helm charts to https://charts.tools.thaidevops.co.
 - Size bundled GreptimeDB buffers and caches according to the container memory limit.
 - Add an isolated endurance test that records resource usage and verifies recovery after server and database crashes.

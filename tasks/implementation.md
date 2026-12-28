@@ -234,7 +234,7 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Document local development, installation, configuration, architecture, backup, and troubleshooting.
   - Add a changelog and versioned release artifacts.
   - Acceptance: a new user can install the release and view monitoring data by following the documentation.
-  - Progress: Documentation, changelog, and release workflow are prepared. Helm chart 0.1.1 is published to https://charts.tools.thaidevops.co with the linux/amd64 lab image `lab-amd64-6`, which is also running on the lab cluster. The multi-architecture GitHub release has not been published.
+  - Progress: Documentation, changelog, and release workflow are prepared. The multi-architecture 0.1.0 release is published to GitHub, the container registry, and https://charts.tools.thaidevops.co. Its release artifacts passed checksum verification. The lab cluster runs 0.1.0 with database disk monitoring. The main lab dashboard still requires initial administrator setup.
 
 ## Early integration checkpoint
 

@@ -1,5 +1,6 @@
 image:
-  repository: ghcr.io/pertisk-tech/pertisk-monitoring
+  # Release images support linux/amd64 and linux/arm64.
+  repository: registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring
   tag: ""
   pullPolicy: IfNotPresent
 

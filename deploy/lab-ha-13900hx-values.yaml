@@ -1,6 +1,6 @@
 image:
   repository: registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring
-  tag: lab-amd64-6
+  tag: "0.1.0"
   pullPolicy: Always
 
 clusterId: lab-ha-13900hx

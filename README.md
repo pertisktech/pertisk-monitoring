@@ -8,6 +8,23 @@ Agents run on each Kubernetes node and collect container logs, hardware metrics,
 
 For a complete local Kubernetes installation, run `scripts/kind.sh up`. See [deployment documentation](docs/deployment.md) for Helm installation and [operations documentation](docs/operations.md) for notifications, backups, and restore.
 
+## Install a release
+
+Install the published Helm chart and container image:
+
+```sh
+helm repo add pertisk https://charts.tools.thaidevops.co --force-update
+helm repo update pertisk
+helm --kubeconfig "$MONITORING_KUBECONFIG" --kube-context "$MONITORING_CONTEXT" \
+  upgrade --install pertisk-monitoring pertisk/pertisk-monitoring \
+  --version 0.1.0 --namespace pertisk-monitoring --create-namespace \
+  --wait --timeout 10m
+```
+
+Set `MONITORING_KUBECONFIG` and `MONITORING_CONTEXT` to the target cluster. Specify version `0.1.0` explicitly because the chart repository also contains an earlier lab chart, `0.1.1`. See [deployment documentation](docs/deployment.md#install-with-helm) for retrieving the administrator setup token and CA certificate.
+
+Downloadable server and agent binaries are available from [GitHub releases](https://github.com/pertisktech/pertisk-monitoring/releases). Verify downloaded files with `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS.
+
 ## Local development
 
 Requirements: Rust stable, Node.js 22 or newer, Docker, and OpenSSL.
@@ -108,7 +125,7 @@ node scripts/generate-api.mjs --check
 cd web && npm run typecheck && npm run lint && npm test
 ```
 
-Set `PERTISK_TEST_GREPTIME_URL` to a disposable GreptimeDB instance to run storage integration tests. The [CI workflow](.github/workflows/ci.yml) also configures separate databases for backup and restore tests.
+Set `PERTISK_TEST_GREPTIME_URL` to a disposable GreptimeDB instance to run storage integration tests. The [saved CI workflow](.github/workflows/ci.yml-backups) also configures separate databases for backup and restore tests.
 
 To measure ingestion throughput on a test server, set `PERTISK_INGEST_TOKEN` and run `python3 scripts/load-test.py --url https://localhost:8443 --ca-cert .data/tls/cert.pem`. Add `--duration 180 --rate 2000` to send approximately 2,000 records per second for three minutes. Set `PERTISK_SESSION_COOKIE` to a dashboard session cookie to measure concurrent log and metric queries. Add `--mix target` to send one log per two metrics; for example, `--duration 180 --rate 30000 --batch-size 3000 --concurrency 12 --mix target` targets 10,000 logs and 20,000 metrics per second.
 

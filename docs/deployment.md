@@ -86,6 +86,20 @@ kubectl --kubeconfig "$MONITORING_KUBECONFIG" --context "$MONITORING_CONTEXT" \
   -o jsonpath='{.data.ca\.crt}' | base64 --decode > pertisk-ca.crt
 ```
 
+### Deploy to AMD64 or ARM64 lab clusters
+
+Release images contain both linux/amd64 and linux/arm64. Use the same image tag, such as `0.1.0`, on either architecture.
+
+For pertisk-kos lab clusters, the following script uses `deploy/lab-common-values.yaml` and discovers the cluster name, worker nodes, Kubernetes API addresses, and DNS settings. It selects the newest published chart that uses a multi-architecture release image and preserves existing host storage nodes and ingress settings during upgrades.
+
+```sh
+python3 scripts/deploy-lab.py --kubeconfig /Users/nat/.kube/lab-ha-orion.yaml --dry-run
+python3 scripts/deploy-lab.py --kubeconfig /Users/nat/.kube/lab-ha-orion.yaml
+python3 scripts/deploy-lab.py --kubeconfig /Users/nat/.kube/lab-ha-13900hx.yaml
+```
+
+Pass `-f custom-values.yaml` to configure ingress or other cluster-specific settings. Use `--version` to select a published chart or `--chart deploy/helm/pertisk-monitoring` to deploy the local chart. The script uses host directories because these lab clusters do not provision volumes through their NFS StorageClass. If an existing installation stores data in PVCs, copy that data to the host directories before switching.
+
 ### Credentials and TLS
 
 By default, the chart generates ingestion credentials, an administrator setup token, database credentials, and a TLS certificate signed by a generated CA. Helm looks up existing Secrets during upgrades and reuses their values. Generated certificates are valid for 825 days.
@@ -295,7 +309,7 @@ Pushing a version tag such as `0.1.2` or `v0.1.2` runs `.github/workflows/releas
 
 The workflow runs tests and publishes a multi-architecture image for linux/amd64 and linux/arm64 to `registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring`. The image is tagged with the version and with the version prefixed by `v`; stable releases also update `latest`. It then publishes the Helm chart to https://charts.tools.thaidevops.co with the same version and image. The GitHub release includes the chart, binary archives for both architectures, and SHA-256 checksums.
 
-Configure these GitHub secrets for the repository:
+Configure these GitHub secrets for the repository. Private repositories in organizations on GitHub Free require repository-level secrets because they cannot access organization-level secrets:
 
 - `HARBOR_USERNAME` and `HARBOR_PASSWORD` for the container registry.
 - `HELM_CHART_TOKEN`, or `HELM_USER` and `HELM_PASSWORD`, for the Helm chart repository.
@@ -307,8 +321,10 @@ helm repo add pertisk https://charts.tools.thaidevops.co --force-update
 helm repo update pertisk
 helm --kubeconfig "$MONITORING_KUBECONFIG" --kube-context "$MONITORING_CONTEXT" \
   upgrade --install pertisk-monitoring pertisk/pertisk-monitoring \
-  --version 0.1.2 --namespace pertisk-monitoring --create-namespace
+  --version 0.1.0 --namespace pertisk-monitoring --create-namespace
 ```
+
+Chart version `0.1.1` was published earlier for the lab deployment. Specify `--version 0.1.0` to install the first multi-architecture release, and use `0.1.2` or later for the next release so that Helm selects it as the newest chart.
 
 To build and package locally:
 

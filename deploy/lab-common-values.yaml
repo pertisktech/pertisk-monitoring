@@ -1,0 +1,54 @@
+# Shared settings for pertisk-kos lab clusters on linux/amd64 and linux/arm64.
+# scripts/deploy-lab.py fills in the cluster name, storage nodes, and network addresses.
+image:
+  repository: registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+enableServiceLinks: true
+
+server:
+  waitForDatabase: false
+  nodeSelector:
+    kubernetes.io/os: linux
+  persistence:
+    type: hostPath
+    hostPath:
+      path: /var/lib/pertisk-monitoring/server
+      node: ""
+    preparePermissions: true
+    prepareImage: greptime/greptimedb:v1.3.3
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+greptimedb:
+  execProbes: true
+  diskMonitor:
+    enabled: true
+  persistence:
+    type: hostPath
+    hostPath:
+      path: /var/lib/pertisk-monitoring/greptimedb
+      node: ""
+    preparePermissions: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1536Mi
+
+agent:
+  intervalSeconds: 5
+  logSource: api
+  persistence:
+    type: emptyDir
+
+service:
+  ipFamily: IPv4
