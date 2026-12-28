@@ -38,9 +38,21 @@ server:
     existingSecret: ""
     key: webhook
   persistence:
+    # pvc, hostPath, or nfs. hostPath and nfs data remain after uninstalling.
+    type: pvc
     size: 5Gi
     storageClass: ""
     existingClaim: ""
+    hostPath:
+      path: ""
+      node: ""
+    nfs:
+      server: ""
+      path: ""
+    # Run an init container to give user 10001 ownership of the data directory.
+    preparePermissions: false
+    # Defaults to the server image.
+    prepareImage: ""
   resources:
     requests:
       cpu: 100m
@@ -87,16 +99,32 @@ greptimedb:
   enabled: true
   # Use local probes when the CNI blocks host health checks.
   execProbes: false
+  # Size GreptimeDB buffers and caches according to the container memory limit.
+  autoMemoryLimits: true
   image:
     repository: greptime/greptimedb
     tag: v1.3.3
     pullPolicy: IfNotPresent
   # Flush each WAL write to disk before acknowledging it.
   syncWrite: true
+  # Temporary storage used by database queries and compaction.
+  tmpSizeLimit: 2Gi
   persistence:
+    # pvc, hostPath, or nfs. hostPath and nfs data remain after uninstalling.
+    type: pvc
     size: 20Gi
     storageClass: ""
     existingClaim: ""
+    hostPath:
+      path: ""
+      node: ""
+    nfs:
+      server: ""
+      path: ""
+    # Run an init container to give user 10001 ownership of the data directory.
+    preparePermissions: false
+    # Defaults to the server image.
+    prepareImage: ""
   resources:
     requests:
       cpu: 100m

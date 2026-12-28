@@ -408,26 +408,35 @@ pub async fn restore(db: &Greptime, metadata: &Metadata, dir: &Path) -> Result<M
     let _guard = metadata.gate.pause(Duration::from_secs(30)).await?;
     for table in TABLES {
         let name = format!("{}.jsonl.gz", table.name);
+        let mut columns = table.columns.join(", ");
+        if table.name == "pertisk_metrics" {
+            columns.push_str(", series");
+        }
         let mut batch = Vec::new();
         let mut bytes = 0;
         for line in reader(&dir.join(&name))?.lines() {
             let row: Vec<Value> = serde_json::from_str(&line?)?;
-            let values = row.iter().map(value_sql).collect::<Result<Vec<_>>>()?;
+            let mut values = row.iter().map(value_sql).collect::<Result<Vec<_>>>()?;
+            if table.name == "pertisk_metrics" {
+                let metric: Option<MetricRecord> = row
+                    .last()
+                    .and_then(Value::as_str)
+                    .and_then(|payload| serde_json::from_str(payload).ok());
+                match metric {
+                    Some(metric) => values.push(lit(&crate::analytics::metric_series(&metric)?)),
+                    None => values.push("NULL".into()),
+                }
+            }
             let encoded = format!("({})", values.join(", "));
             bytes += encoded.len();
             batch.push(encoded);
             if batch.len() >= 200 || bytes >= 512 * 1024 {
-                db.insert_rows(
-                    table.name,
-                    &table.columns.join(", "),
-                    std::mem::take(&mut batch),
-                )
-                .await?;
+                db.insert_rows(table.name, &columns, std::mem::take(&mut batch))
+                    .await?;
                 bytes = 0;
             }
         }
-        db.insert_rows(table.name, &table.columns.join(", "), batch)
-            .await?;
+        db.insert_rows(table.name, &columns, batch).await?;
     }
     // Restored sessions must not revive previously signed-out users.
     snapshot.retain(|k, _| !k.starts_with("sessions/"));

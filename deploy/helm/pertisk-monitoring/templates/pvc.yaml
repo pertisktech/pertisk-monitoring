@@ -1,6 +1,6 @@
 {{- range $component := list "server" "greptimedb" }}
 {{- $cfg := index $.Values $component }}
-{{- if and (or (eq $component "server") $.Values.greptimedb.enabled) (not $cfg.persistence.existingClaim) }}
+{{- if and (or (eq $component "server") $.Values.greptimedb.enabled) (not $cfg.persistence.existingClaim) (eq (include "pertisk.storageType" (dict "root" $ "component" $component)) "pvc") }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

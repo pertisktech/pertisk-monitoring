@@ -301,6 +301,7 @@ pub struct Greptime {
     prom_backfilled: AtomicBool,
     prom_lock: tokio::sync::Mutex<()>,
     rollup_intent: std::sync::atomic::AtomicI64,
+    read_limit: tokio::sync::Semaphore,
 }
 
 fn lit(s: &str) -> String {
@@ -349,6 +350,7 @@ impl Greptime {
             prom_backfilled: AtomicBool::new(false),
             prom_lock: tokio::sync::Mutex::new(()),
             rollup_intent: std::sync::atomic::AtomicI64::new(0),
+            read_limit: tokio::sync::Semaphore::new(4),
         })
     }
 
@@ -369,9 +371,43 @@ impl Greptime {
     }
 
     pub async fn sql(&self, sql: &str) -> Result<Vec<Vec<Value>>> {
-        let value = self
-            .send_retry(&self.url, &[("sql", sql.to_string())], true)
-            .await?;
+        let start = sql.trim_start().as_bytes();
+        let read = start
+            .get(..6)
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"SELECT"))
+            || start
+                .get(..4)
+                .is_some_and(|s| s.eq_ignore_ascii_case(b"WITH"));
+        let value = if read {
+            // Limit concurrent scans so dashboard pages can load several charts together.
+            let mut attempt = 0;
+            loop {
+                // Retry a query that ran out of scan memory without other concurrent reads.
+                let permits = if attempt == 0 { 1 } else { 4 };
+                let result = {
+                    let _permit = self
+                        .read_limit
+                        .acquire_many(permits)
+                        .await
+                        .map_err(|_| anyhow!("database read queue is closed"))?;
+                    self.send_retry(&self.url, &[("sql", sql.to_string())], true)
+                        .await
+                };
+                match result {
+                    Err(error)
+                        if attempt < 4
+                            && format!("{error:#}").contains("Exceeded memory limit:") =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(100 * (1 << attempt))).await;
+                        attempt += 1;
+                    }
+                    result => break result?,
+                }
+            }
+        } else {
+            self.send_retry(&self.url, &[("sql", sql.to_string())], true)
+                .await?
+        };
         let output = value
             .get("output")
             .and_then(Value::as_array)
@@ -503,6 +539,10 @@ impl Greptime {
                 signal.table()
             );
             self.sql(&sql).await?;
+            if signal == Signal::Metrics {
+                self.sql("ALTER TABLE pertisk_metrics ADD COLUMN IF NOT EXISTS series STRING")
+                    .await?;
+            }
             self.sql(&format!(
                 "ALTER TABLE {} SET 'ttl'='{days}d'",
                 signal.table()
@@ -578,6 +618,9 @@ impl Greptime {
             )",
         )
         .await?;
+        if let Err(error) = self.backfill_metric_series().await {
+            tracing::warn!("Could not backfill metric series identifiers: {error:#}");
+        }
         self.initialized.store(true, Ordering::Release);
         Ok(())
     }
@@ -737,7 +780,7 @@ impl TelemetryStore for Greptime {
             }
             for m in &batch.metrics {
                 if !expired(m.timestamp, self.retention.metrics_days) {
-                    metrics.push(row(
+                    let mut encoded = row(
                         m.timestamp,
                         &m.record_id,
                         &m.resource,
@@ -746,7 +789,10 @@ impl TelemetryStore for Greptime {
                         &m.name,
                         m.value,
                         m,
-                    )?);
+                    )?;
+                    encoded.pop();
+                    encoded.push_str(&format!(", {})", lit(&analytics::metric_series(m)?)));
+                    metrics.push(encoded);
                 }
             }
             for e in &batch.events {
@@ -798,7 +844,12 @@ impl TelemetryStore for Greptime {
                 .collect();
             self.mark_late_rollups(&minutes).await?;
             self.insert(Signal::Logs, logs).await?;
-            self.insert(Signal::Metrics, metrics).await?;
+            self.insert_rows(
+                "pertisk_metrics",
+                "ts, cluster_id, namespace, node, pod, record_id, metric_name, severity, body, metric_value, payload, series",
+                metrics,
+            )
+            .await?;
             self.mark_late_rollups(&minutes).await?;
             self.insert_rows("pertisk_prom_metrics", analytics::PROM_COLUMNS, prom)
                 .await?;

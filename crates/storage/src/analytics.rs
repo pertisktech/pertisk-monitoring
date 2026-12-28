@@ -32,10 +32,38 @@ fn series_expr() -> String {
     format!("md5(concat({}))", encoded.join(", "))
 }
 
+/// Compute the same series identifier used by existing metric rollups.
+pub(crate) fn metric_series(m: &MetricRecord) -> Result<String> {
+    use md5::{Digest, Md5};
+    use std::fmt::Write;
+    let r = &m.resource;
+    let labels = serde_json::to_string(&m.labels)?;
+    let mut hash = Md5::new();
+    for part in [
+        &r.cluster_id,
+        &r.node,
+        &r.namespace,
+        &r.pod,
+        &r.pod_uid,
+        &r.container,
+        &m.name,
+        &labels,
+    ] {
+        hash.update(part.chars().count().to_string().as_bytes());
+        hash.update(b":");
+        hash.update(part.as_bytes());
+    }
+    let mut out = String::with_capacity(32);
+    for byte in hash.finalize() {
+        write!(out, "{byte:02x}").expect("writing to a string cannot fail");
+    }
+    Ok(out)
+}
+
 fn raw_base(condition: &str) -> String {
     format!(
         "SELECT CAST(ts AS BIGINT) AS t, record_id AS rid, cluster_id, namespace, node, pod,
-         metric_name, severity, body, metric_value AS v, payload, {} AS series
+         metric_name, severity, body, metric_value AS v, payload, COALESCE(series, {}) AS series
          FROM pertisk_metrics WHERE {condition}",
         series_expr()
     )
@@ -148,6 +176,44 @@ fn increments_cte(units: &str) -> String {
 }
 
 impl Greptime {
+    pub(crate) async fn backfill_metric_series(&self) -> Result<()> {
+        let mut previous = None;
+        loop {
+            let bounds = self
+                .sql(
+                    "SELECT MIN(t), MAX(t) FROM (
+                       SELECT CAST(ts AS BIGINT) AS t FROM pertisk_metrics
+                       WHERE series IS NULL ORDER BY ts LIMIT 20000
+                     ) pending",
+                )
+                .await?;
+            let Some(bound) = bounds.first() else {
+                break;
+            };
+            let (Some(start), Some(end)) = (
+                bound.first().and_then(Value::as_i64),
+                bound.get(1).and_then(Value::as_i64),
+            ) else {
+                break;
+            };
+            ensure!(
+                previous != Some((start, end)),
+                "metric series backfill made no progress"
+            );
+            previous = Some((start, end));
+            self.sql(&format!(
+                "INSERT INTO pertisk_metrics
+                 (ts, cluster_id, namespace, node, pod, record_id, metric_name, severity, body, metric_value, payload, series)
+                 SELECT ts, cluster_id, namespace, node, pod, record_id, metric_name, severity, body, metric_value, payload, {}
+                 FROM pertisk_metrics
+                 WHERE series IS NULL AND ts >= {start} AND ts <= {end}",
+                series_expr()
+            ))
+            .await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn state_get(&self, key: &str) -> Result<Option<String>> {
         let rows = self
             .sql(&format!(
@@ -193,8 +259,24 @@ impl Greptime {
             MetricSource::Raw => false,
             MetricSource::Rollup => true,
             MetricSource::Auto => {
-                to - from > 6 * 3600 * 1000
+                if to - from > 6 * 3600 * 1000
                     || from < now_ms() - self.retention.metrics_days as i64 * 86_400_000
+                {
+                    true
+                } else if to - from >= 15 * MINUTE {
+                    // Raw queries scan the whole time range, even when few samples match the filters.
+                    let rows = self
+                        .sql(&format!(
+                            "SELECT SUM(sample_count) FROM pertisk_metrics_1m WHERE ts >= {from} AND ts <= {to}"
+                        ))
+                        .await?;
+                    rows.first()
+                        .and_then(|r| r.first())
+                        .and_then(Value::as_f64)
+                        .is_some_and(|count| count > 100_000.0)
+                } else {
+                    false
+                }
             }
         };
         if !use_rollups {
@@ -287,12 +369,9 @@ impl Greptime {
             ),
         };
         let latest_sql = format!(
-            "WITH units AS ({units}),
-             ranked AS (
-               SELECT series, payload,
-                 ROW_NUMBER() OVER (PARTITION BY series ORDER BY last_ts DESC, last_id DESC) AS rn
-               FROM units)
-             SELECT payload FROM ranked WHERE rn = 1 ORDER BY series LIMIT 1001"
+            "WITH units AS ({units})
+             SELECT last_value(payload ORDER BY last_ts ASC, last_id ASC)
+             FROM units GROUP BY series ORDER BY series LIMIT 1001"
         );
         let (rows, latest_rows) = tokio::try_join!(self.sql(&sql), self.sql(&latest_sql))?;
         let mut points = Vec::new();

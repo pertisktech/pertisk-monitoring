@@ -20,6 +20,8 @@
 
 The server reuses HTTP connections to GreptimeDB through its HTTP client pool. It stores raw telemetry in `pertisk_logs`, `pertisk_metrics`, and `pertisk_events`, PromQL-compatible metrics in `pertisk_prom_metrics`, and one-minute aggregates in `pertisk_metrics_1m`.
 
+Automatic metric queries use one-minute rollups for ranges longer than six hours, ranges older than raw metric retention, and ranges of at least 15 minutes containing more than 100,000 rolled-up metric samples. Partial minutes and the most recent data are read from raw metrics. API clients can set `source` to `raw` or `rollup` to choose a source explicitly.
+
 A scheduled Rust job creates rollups. This keeps rollup creation under the same coordination used for backups and lets the job process late data. GreptimeDB Flow can compute incremental aggregates inside the database, but it would require separate coordination with backup and restore.
 
 The dashboard reports server disk usage and GreptimeDB table storage. In Kubernetes, the server and GreptimeDB use separate volumes that may be attached to different nodes. The server therefore reads database storage statistics through SQL rather than mounting the database volume.

@@ -18,9 +18,19 @@
 ### Deployment
 
 - Support for `pertisk-proxy` ingress and configurable DNS, database probes, and Service IP families.
+- Optional direct host path and NFS storage for the server and GreptimeDB.
 - Container discovery for pertisk-kos cgroups and discovery of namespaces without UIDs.
 - Script for publishing the Helm chart to https://charts.tools.thaidevops.co.
 
 ### Fixed
 
+- Store metric series identifiers during ingestion and backfill existing metrics to speed up metric queries.
+- Queue concurrent database reads and retry read queries that temporarily exceed the scan memory limit.
+- Increase GreptimeDB temporary storage to prevent eviction during high ingestion.
+- Automatically use rollups for metric queries over high-volume time ranges of at least 15 minutes.
 - Allow browser requests over HTTP/2 and HTTP/3 by checking the origin against the request authority when the Host header is absent.
+
+### Changed
+
+- Size bundled GreptimeDB buffers and caches according to the container memory limit.
+- Add retention and browser matrix tests and extend the load test to run for a specified duration.

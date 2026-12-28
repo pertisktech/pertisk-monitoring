@@ -150,6 +150,19 @@ helm.sh/resource-policy: keep
 {{- $_ := set $out $key . -}}
 {{- end -}}
 {{- end -}}
+{{- if eq (include "pertisk.storageType" (dict "root" .root "component" .component)) "hostPath" -}}
+{{- $node := required (printf "%s.persistence.hostPath.node is required to keep the pod on the node containing its data" .component) $cfg.persistence.hostPath.node -}}
+{{- $selector := dict -}}
+{{- range $k, $v := ($cfg.nodeSelector | default dict) -}}
+{{- $_ := set $selector $k $v -}}
+{{- end -}}
+{{- $existing := index $selector "kubernetes.io/hostname" -}}
+{{- if and $existing (ne $existing $node) -}}
+{{- fail (printf "%s.persistence.hostPath.node conflicts with %s.nodeSelector" .component .component) -}}
+{{- end -}}
+{{- $_ := set $selector "kubernetes.io/hostname" $node -}}
+{{- $_ := set $out "nodeSelector" $selector -}}
+{{- end -}}
 {{- if $out }}{{ toYaml $out }}{{ end -}}
 {{- end -}}
 
@@ -184,3 +197,84 @@ helm.sh/resource-policy: keep
       port: 53
 {{- end }}
 {{- end }}
+
+{{- define "pertisk.storageType" -}}
+{{- if has .component (list "server" "greptimedb") -}}
+{{- $cfg := index .root.Values .component -}}
+{{- $type := get $cfg.persistence "type" | default "pvc" -}}
+{{- if not (has $type (list "pvc" "hostPath" "nfs")) -}}
+{{- fail (printf "%s.persistence.type must be pvc, hostPath, or nfs" .component) -}}
+{{- end -}}
+{{- if and (ne $type "pvc") $cfg.persistence.existingClaim -}}
+{{- fail (printf "%s.persistence.existingClaim requires persistence.type pvc" .component) -}}
+{{- end -}}
+{{- $type -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "pertisk.dataVolume" -}}
+{{- $cfg := index .root.Values .component -}}
+{{- $type := include "pertisk.storageType" . -}}
+{{- if eq $type "hostPath" }}
+hostPath:
+  path: {{ required (printf "%s.persistence.hostPath.path is required" .component) $cfg.persistence.hostPath.path | quote }}
+  type: DirectoryOrCreate
+{{- else if eq $type "nfs" }}
+nfs:
+  server: {{ required (printf "%s.persistence.nfs.server is required" .component) $cfg.persistence.nfs.server | quote }}
+  path: {{ required (printf "%s.persistence.nfs.path is required" .component) $cfg.persistence.nfs.path | quote }}
+{{- else }}
+persistentVolumeClaim:
+  claimName: {{ include "pertisk.claim" (dict "root" .root "component" .component "persistence" $cfg.persistence) | quote }}
+{{- end }}
+{{- end -}}
+
+{{- define "pertisk.checkNFS" -}}
+if ! awk -v target={{ .mountPath | quote }} '$5 == target && ($0 ~ / - nfs4? /) { found=1 } END { exit !found }' /proc/self/mountinfo; then
+  echo "NFS storage is not mounted at {{ .mountPath }}" >&2
+  exit 1
+fi
+{{- end -}}
+
+{{- define "pertisk.prepareStorage" -}}
+{{- $cfg := index .root.Values .component -}}
+{{- if get $cfg.persistence "preparePermissions" }}
+- name: prepare-storage
+  image: {{ get $cfg.persistence "prepareImage" | default (include "pertisk.image" (dict "root" .root "override" .root.Values.server.image)) | quote }}
+  imagePullPolicy: {{ if get $cfg.persistence "prepareImage" }}IfNotPresent{{ else }}{{ .root.Values.image.pullPolicy | default "IfNotPresent" }}{{ end }}
+  command:
+    - /bin/sh
+    - -ec
+    - |
+      {{- if eq (include "pertisk.storageType" .) "nfs" }}
+      {{- include "pertisk.checkNFS" (dict "mountPath" "/storage") | nindent 6 }}
+      {{- end }}
+      if [ ! -L /storage ]; then
+        if [ "$(stat -c '%u:%g' /storage)" != "10001:10001" ]; then
+          chown 10001:10001 /storage
+        fi
+        chmod 0750 /storage
+      else
+        echo "Storage directory must not be a symbolic link" >&2
+        exit 1
+      fi
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+  securityContext:
+    runAsUser: 0
+    runAsNonRoot: false
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+      add: [CHOWN, FOWNER]
+  volumeMounts:
+    - name: data
+      mountPath: /storage
+{{- end }}
+{{- end -}}

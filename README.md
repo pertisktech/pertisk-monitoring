@@ -110,7 +110,7 @@ cd web && npm run typecheck && npm run lint && npm test
 
 Set `PERTISK_TEST_GREPTIME_URL` to a disposable GreptimeDB instance to run storage integration tests. The [CI workflow](.github/workflows/ci.yml) also configures separate databases for backup and restore tests.
 
-To measure ingestion throughput on a test server, set `PERTISK_INGEST_TOKEN` and run `python3 scripts/load-test.py --url https://localhost:8443 --ca-cert .data/tls/cert.pem`. Add `--duration 180 --rate 2000` to send approximately 2,000 records per second for three minutes. Set `PERTISK_SESSION_COOKIE` to a dashboard session cookie to measure concurrent log and metric queries.
+To measure ingestion throughput on a test server, set `PERTISK_INGEST_TOKEN` and run `python3 scripts/load-test.py --url https://localhost:8443 --ca-cert .data/tls/cert.pem`. Add `--duration 180 --rate 2000` to send approximately 2,000 records per second for three minutes. Set `PERTISK_SESSION_COOKIE` to a dashboard session cookie to measure concurrent log and metric queries. Add `--mix target` to send one log per two metrics; for example, `--duration 180 --rate 30000 --batch-size 3000 --concurrency 12 --mix target` targets 10,000 logs and 20,000 metrics per second.
 
 To run the browser matrix, install Playwright and its Chromium browser, then run:
 

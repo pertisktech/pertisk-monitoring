@@ -4,6 +4,7 @@
 import argparse
 import concurrent.futures
 import gzip
+import http.client
 import json
 import os
 import ssl
@@ -12,6 +13,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -33,6 +35,8 @@ def main():
     parser.add_argument("--duration", type=float, default=0, help="Run continuously for this many seconds")
     parser.add_argument("--rate", type=float, default=0, help="Target records per second in duration mode; 0 is unlimited")
     parser.add_argument("--report-interval", type=float, default=30)
+    parser.add_argument("--mix", choices=["balanced", "target"], default="balanced",
+                        help="balanced sends equal logs and metrics; target sends one log per two metrics")
     args = parser.parse_args()
     if args.batches < 1 or not 1 <= args.batch_size <= 5000 or args.concurrency < 1:
         parser.error("batches and concurrency must be positive; batch size must be 1–5000")
@@ -43,6 +47,10 @@ def main():
         parser.error("set PERTISK_INGEST_TOKEN")
     context = ssl.create_default_context(cafile=args.ca_cert)
     run = uuid.uuid4().hex
+    endpoint = urllib.parse.urlsplit(args.url)
+    local = threading.local()
+    connections = []
+    connections_lock = threading.Lock()
 
     def send(index):
         now = int(time.time() * 1000)
@@ -56,7 +64,8 @@ def main():
         logs, metrics = [], []
         for i in range(args.batch_size):
             record_id = f"{batch_id}-{i}"
-            if i % 2 == 0:
+            is_log = i % 2 == 0 if args.mix == "balanced" else i % 3 == 0
+            if is_log:
                 logs.append({
                     "timestamp": now,
                     "record_id": record_id,
@@ -79,32 +88,48 @@ def main():
             "logs": logs,
             "metrics": metrics,
             "events": [],
-        }).encode())
+        }, separators=(",", ":")).encode(), compresslevel=1)
         started = time.perf_counter()
         retries = 0
         for attempt in range(4):
-            request = urllib.request.Request(
-                args.url.rstrip("/") + "/api/v1/ingest",
-                data=body,
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "application/json",
-                    "Content-Encoding": "gzip",
-                },
-                method="POST",
-            )
             try:
-                with urllib.request.urlopen(request, context=context, timeout=30) as response:
-                    response.read()
-                return True, time.perf_counter() - started, retries, ""
-            except urllib.error.HTTPError as error:
-                detail = error.read().decode(errors="replace")
-                if error.code in (429, 503) and attempt < 3:
+                connection = getattr(local, "connection", None)
+                if connection is None:
+                    if endpoint.scheme == "https":
+                        connection = http.client.HTTPSConnection(endpoint.netloc, context=context, timeout=30)
+                    elif endpoint.scheme == "http":
+                        connection = http.client.HTTPConnection(endpoint.netloc, timeout=30)
+                    else:
+                        raise ValueError("URL must use http or https")
+                    local.connection = connection
+                    with connections_lock:
+                        connections.append(connection)
+                connection.request(
+                    "POST",
+                    endpoint.path.rstrip("/") + "/api/v1/ingest",
+                    body=body,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "application/json",
+                        "Content-Encoding": "gzip",
+                    },
+                )
+                response = connection.getresponse()
+                detail = response.read().decode(errors="replace")
+                if response.will_close:
+                    connection.close()
+                    local.connection = None
+                if 200 <= response.status < 300:
+                    return True, time.perf_counter() - started, retries, ""
+                if response.status in (429, 503) and attempt < 3:
                     retries += 1
                     time.sleep(0.5 * (2 ** attempt))
                     continue
-                return False, time.perf_counter() - started, retries, f"{error.code}: {detail}"
-            except (urllib.error.URLError, TimeoutError) as error:
+                return False, time.perf_counter() - started, retries, f"{response.status}: {detail}"
+            except (OSError, http.client.HTTPException) as error:
+                if getattr(local, "connection", None) is not None:
+                    local.connection.close()
+                    local.connection = None
                 return False, time.perf_counter() - started, retries, str(error)
         return False, time.perf_counter() - started, retries, "retries exhausted"
 
@@ -189,6 +214,8 @@ def main():
         stop_queries.set()
         if query_thread:
             query_thread.join()
+        for connection in connections:
+            connection.close()
     elapsed = time.perf_counter() - started
     successful = [r for r in results if r[0]]
     latencies = [r[1] * 1000 for r in successful]
@@ -198,6 +225,14 @@ def main():
         "successful_batches": len(successful),
         "failed_batches": len(results) - len(successful),
         "records": records,
+        "logs": len(successful) * sum(
+            1 for i in range(args.batch_size)
+            if (i % 2 == 0 if args.mix == "balanced" else i % 3 == 0)
+        ),
+        "metrics": len(successful) * sum(
+            1 for i in range(args.batch_size)
+            if not (i % 2 == 0 if args.mix == "balanced" else i % 3 == 0)
+        ),
         "seconds": round(elapsed, 3),
         "records_per_second": round(records / elapsed, 1),
         "median_batch_ms": round(statistics.median(latencies), 1) if latencies else 0,

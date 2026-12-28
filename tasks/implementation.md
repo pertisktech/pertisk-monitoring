@@ -205,7 +205,7 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Add RBAC, Secrets, probes, resource limits, and NetworkPolicies.
   - Expose UDP and TCP ports for HTTP/3 and HTTPS fallback, and configure TLS certificates.
   - Acceptance: a fresh kind cluster installs, upgrades, and uninstalls successfully, with an option to retain data.
-  - Result: Installed and upgraded successfully in the local kind cluster and on the six-node lab cluster `lab-ha-13900hx`. Helm lint passes. `scripts/test-retention.py` verified uninstall with retained data, reinstallation, and uninstall with data removal in an isolated local namespace. Current images were built for linux/amd64 and linux/arm64. Chart 0.1.0 is published to https://charts.tools.thaidevops.co.
+  - Result: Installed and upgraded successfully in the local kind cluster and on the six-node lab cluster `lab-ha-13900hx`. Helm lint passes. `scripts/test-retention.py` verified uninstall with retained data, reinstallation, and uninstall with data removal in an isolated local namespace. Current images were built for linux/amd64 and linux/arm64. Chart 0.1.0 is published to https://charts.tools.thaidevops.co. The chart supports optional host path and NFS volumes for the server and GreptimeDB; lab data survived replacement of both pods using host paths.
 
 - [x] **T29 — Add backup and restore.** Depends on: T10, T28.
   - Back up GreptimeDB telemetry and redb metadata using supported backup procedures.
@@ -219,7 +219,7 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Collect GreptimeDB health and storage metrics.
   - Add one-minute metric rollups for longer time ranges using a scheduled Rust job, and evaluate GreptimeDB Flow for this purpose.
   - Acceptance: an internal dashboard shows system health, and rollup queries match expected aggregates.
-  - Result: System health and rollups are available in the dashboard and API.
+  - Result: System health and rollups are available in the dashboard and API. Automatic queries also use rollups for high-volume ranges of at least 15 minutes.
 
 - [ ] **T31 — Run end-to-end, load, and security tests.** Depends on: T24, T26, T27, T28, T29, T30.
   - Test the main user flows on desktop and mobile browsers in both light and dark themes.
@@ -228,13 +228,13 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Test HTTP/3 ingestion and live streaming, fallback when UDP is blocked, and rejection of untrusted certificates.
   - Review permissions and run dependency vulnerability scans.
   - Acceptance: the release meets the targets in the plan or documents revised targets, and critical issues are resolved.
-  - Progress: Automated tests, a short load test, browser checks, and dependency scans were run. The lab cluster verified log, metric, and event collection and HTTP/3 delivery. Sustained load, physical disk exhaustion, and the full browser matrix remain to be verified.
+  - Progress: Automated tests, a short load test, browser checks, and dependency scans were run. The lab cluster verified log, metric, and event collection and HTTP/3 delivery. A three-minute load test stored 360,000 records at 2,000 records per second without errors after GreptimeDB memory limits were configured. Chromium passed all ten dashboard pages on desktop and mobile in both themes. A three-minute test with increased local resources stored 5,352,000 records at 29,683.8 records per second, approximately 99% of the proposed 30,000 records per second target, without failures. Physical disk exhaustion and longer endurance tests remain to be verified.
 
 - [ ] **T32 — Write documentation and prepare the first release.** Depends on: T31.
   - Document local development, installation, configuration, architecture, backup, and troubleshooting.
   - Add a changelog and versioned release artifacts.
   - Acceptance: a new user can install the release and view monitoring data by following the documentation.
-  - Progress: Documentation, changelog, and release workflow are prepared. Helm chart 0.1.0 is published to https://charts.tools.thaidevops.co with the linux/amd64 lab image. The multi-architecture GitHub release has not been published.
+  - Progress: Documentation, changelog, and release workflow are prepared. Helm chart 0.1.1 is published to https://charts.tools.thaidevops.co with the linux/amd64 lab image `lab-amd64-6`, which is also running on the lab cluster. The multi-architecture GitHub release has not been published.
 
 ## Early integration checkpoint
 

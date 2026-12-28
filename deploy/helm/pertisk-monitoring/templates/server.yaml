@@ -27,8 +27,13 @@ spec:
       terminationGracePeriodSeconds: 30
       securityContext:
         {{- include "pertisk.podSecurity" . | nindent 8 }}
-      {{- if ne (get .Values.server "waitForDatabase") false }}
+      {{- $prepare := get .Values.server.persistence "preparePermissions" }}
+      {{- if or (ne (get .Values.server "waitForDatabase") false) $prepare }}
       initContainers:
+        {{- if $prepare }}
+        {{- include "pertisk.prepareStorage" (dict "root" . "component" "server") | nindent 8 }}
+        {{- end }}
+        {{- if ne (get .Values.server "waitForDatabase") false }}
         - name: wait-for-greptimedb
           image: {{ include "pertisk.image" (dict "root" . "override" .Values.server.image) | quote }}
           imagePullPolicy: {{ include "pertisk.pullPolicy" $ctx | quote }}
@@ -81,6 +86,7 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+        {{- end }}
       {{- else }}
       initContainers: []
       {{- end }}
@@ -88,7 +94,16 @@ spec:
         - name: server
           image: {{ include "pertisk.image" (dict "root" . "override" .Values.server.image) | quote }}
           imagePullPolicy: {{ include "pertisk.pullPolicy" $ctx | quote }}
+          {{- if eq (include "pertisk.storageType" (dict "root" . "component" "server")) "nfs" }}
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              {{- include "pertisk.checkNFS" (dict "mountPath" "/data") | nindent 14 }}
+              exec /usr/local/bin/pertisk-server
+          {{- else }}
           command: ["/usr/local/bin/pertisk-server"]
+          {{- end }}
           ports:
             - name: https
               containerPort: {{ .Values.server.port }}
@@ -184,8 +199,7 @@ spec:
               mountPath: /tmp
       volumes:
         - name: data
-          persistentVolumeClaim:
-            claimName: {{ include "pertisk.claim" (dict "root" . "component" "server" "persistence" .Values.server.persistence) | quote }}
+          {{ include "pertisk.dataVolume" (dict "root" . "component" "server") | trim | nindent 10 }}
         - name: tls
           secret:
             secretName: {{ include "pertisk.tlsSecretName" . | quote }}

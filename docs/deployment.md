@@ -135,6 +135,12 @@ server:
     key: webhook
 ```
 
+The bundled GreptimeDB sizes its write buffers and caches according to the container's memory limit. Set `greptimedb.autoMemoryLimits: false` to use GreptimeDB's default memory settings.
+
+GreptimeDB uses a temporary volume for queries and compaction. Its limit is set by `greptimedb.tmpSizeLimit`, which defaults to `2Gi`.
+
+For ingestion near 10,000 logs and 20,000 metrics per second, a local test used limits of 2 CPUs and 2 GiB memory for the server and 2 CPUs and 4 GiB memory for GreptimeDB. Configure these through `server.resources` and `greptimedb.resources`.
+
 ### External GreptimeDB
 
 ```yaml
@@ -183,6 +189,8 @@ For `ingress.className: pertisk-proxy`, the chart creates a separate HTTP backen
 
 If the cluster does not add the standard `kubernetes.io/metadata.name` label to namespaces, configure `networkPolicy.dnsEgress` with the DNS servers allowed for that cluster.
 
+On the lab cluster running pertisk-kos, replacing the GreptimeDB pod resulted in an empty volume stored in a pod-specific local directory. Verify that persistent volumes retain their contents across pod replacement on this cluster. If the database volume is empty, restart the server to recreate the tables.
+
 Set `greptimedb.execProbes: true` when the CNI prevents host health checks from reaching GreptimeDB. This requires `curl` in the GreptimeDB image, which the default image includes.
 
 ### Publishing the Helm chart
@@ -190,9 +198,9 @@ Set `greptimedb.execProbes: true` when the CNI prevents host health checks from 
 Publish the chart to the Pertisk chart repository with credentials supplied through environment variables:
 
 ```bash
-HELM_USER=admin VERSION=0.1.0 \
+HELM_USER=admin VERSION=0.1.1 \
   IMAGE_REPOSITORY=registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring \
-  IMAGE_TAG=lab-amd64-4 \
+  IMAGE_TAG=lab-amd64-6 \
   scripts/publish-helm.sh
 ```
 
@@ -217,6 +225,33 @@ The agent namespace must allow host-path mounts. If Pod Security Admission is en
 ### Storage and durability
 
 Set `server.persistence.storageClass` and `greptimedb.persistence.storageClass` to select storage classes. Empty values use the cluster default. Set `existingClaim` under either persistence section to use a pre-created volume.
+
+The server and GreptimeDB use persistent volume claims by default. Each component also supports direct host or NFS volumes through its `persistence.type` setting:
+
+```yaml
+server:
+  persistence:
+    type: hostPath
+    hostPath:
+      path: /var/lib/pertisk-monitoring/server
+      node: worker-1
+    preparePermissions: true
+
+greptimedb:
+  persistence:
+    type: nfs
+    nfs:
+      server: nfs.example.com
+      path: /exports/pertisk-monitoring-greptimedb
+```
+
+A host path pins the component to the specified node. NFS directories must exist before installation; the component stops at startup if its NFS volume is not mounted. Use a separate directory for each component.
+
+`preparePermissions: true` adds a root init container that gives user 10001 ownership of the data directory. Enable it only when that component runs as user 10001. It uses the server image by default; set `persistence.prepareImage` to use another image containing `/bin/sh`, `stat`, `chown`, `chmod`, and `awk`.
+
+The chart does not copy existing data when changing storage types. Stop the server and GreptimeDB and copy their data to the new volumes before switching. With `retainData: true`, previous persistent volume claims remain after the switch. Host and NFS directories remain after uninstalling the release.
+
+On runtimes that retain removed fields during Helm upgrades, verify the resulting StatefulSets and use `kubectl replace` to remove stale volume fields.
 
 GreptimeDB enables synchronous WAL writes by default (`greptimedb.syncWrite: true`). This flushes WAL writes to the underlying storage before acknowledging them. It reduces write throughput and improves protection against process crashes and host failures. Actual durability still depends on the storage system. A standalone database and a single server do not provide high availability.
 

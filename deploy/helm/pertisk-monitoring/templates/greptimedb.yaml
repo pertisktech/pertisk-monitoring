@@ -26,6 +26,7 @@ spec:
         {{- include "pertisk.labels" $ctx | nindent 8 }}
       annotations:
         checksum/config: {{ $toml | sha256sum }}
+        pertisk.io/auto-memory-limits: {{ if .Values.greptimedb.autoMemoryLimits }}v2{{ else }}disabled{{ end }}
         {{- with .Values.greptimedb.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -35,6 +36,10 @@ spec:
       terminationGracePeriodSeconds: 60
       securityContext:
         {{- include "pertisk.podSecurity" . | nindent 8 }}
+      {{- if get .Values.greptimedb.persistence "preparePermissions" }}
+      initContainers:
+        {{- include "pertisk.prepareStorage" (dict "root" . "component" "greptimedb") | nindent 8 }}
+      {{- end }}
       containers:
         - name: greptimedb
           image: {{ printf "%s:%s" .Values.greptimedb.image.repository (toString .Values.greptimedb.image.tag) | quote }}
@@ -43,12 +48,43 @@ spec:
             - /bin/sh
             - -ec
             - |
+              {{- if eq (include "pertisk.storageType" (dict "root" . "component" "greptimedb")) "nfs" }}
+              {{- include "pertisk.checkNFS" (dict "mountPath" "/greptimedb_data") | nindent 14 }}
+              {{- end }}
               umask 077
               printf '%s=%s\n' "$DB_USERNAME" "$DB_PASSWORD" > /tmp/greptimedb-users
               unset DB_USERNAME DB_PASSWORD
               umask 027
+              config=/etc/greptimedb/standalone.toml
+              {{- if .Values.greptimedb.autoMemoryLimits }}
+              memory_limit=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || cat /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null || echo max)
+              case "$memory_limit" in
+                ''|*[!0-9]*) ;;
+                *)
+                  memory_mb=$((memory_limit / 1048576))
+                  if [ "$memory_mb" -lt 1048576 ]; then
+                    config=/tmp/standalone.toml
+                    cp /etc/greptimedb/standalone.toml "$config"
+                    awk -v m="$memory_mb" 'BEGIN {
+                      write=int(m*0.10); if(write<16)write=16;
+                      meta=int(m*0.02); if(meta<8)meta=8;
+                      printf "\n[query]\nmemory_pool_size = \"30%%\"\n\n[[region_engine]]\n[region_engine.mito]\n";
+                      printf "global_write_buffer_size = \"%dMiB\"\n", write;
+                      printf "sst_meta_cache_size = \"%dMiB\"\n", meta;
+                      printf "vector_cache_size = \"%dMiB\"\n", meta;
+                      printf "page_cache_size = \"%dMiB\"\n", meta;
+                      printf "selector_result_cache_size = \"%dMiB\"\n", meta;
+                      printf "range_result_cache_size = \"%dMiB\"\n", meta;
+                      printf "prefilter_result_cache_size = \"%dMiB\"\n", meta;
+                      printf "manifest_cache_size = \"%dMiB\"\n", meta;
+                      printf "scan_memory_limit = \"40%%\"\n";
+                    }' >> "$config"
+                  fi
+                  ;;
+              esac
+              {{- end }}
               exec /greptime/bin/greptime standalone start \
-                --config-file /etc/greptimedb/standalone.toml \
+                --config-file "$config" \
                 --data-home /greptimedb_data \
                 --user-provider static_user_provider:file:/tmp/greptimedb-users
           env:
@@ -115,13 +151,12 @@ spec:
               mountPath: /tmp
       volumes:
         - name: data
-          persistentVolumeClaim:
-            claimName: {{ include "pertisk.claim" (dict "root" . "component" "greptimedb" "persistence" .Values.greptimedb.persistence) | quote }}
+          {{ include "pertisk.dataVolume" (dict "root" . "component" "greptimedb") | trim | nindent 10 }}
         - name: config
           configMap:
             name: {{ include "pertisk.fullname" . }}-greptimedb
         - name: tmp
           emptyDir:
-            sizeLimit: 128Mi
+            sizeLimit: {{ .Values.greptimedb.tmpSizeLimit | default "2Gi" | quote }}
       {{- include "pertisk.scheduling" $ctx | nindent 6 }}
 {{- end }}

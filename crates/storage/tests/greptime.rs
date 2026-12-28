@@ -378,6 +378,16 @@ async fn backup_restore_on_disposable_databases() {
     backup::restore(&target, &restored, &path).await.unwrap();
 
     assert_eq!(meta.snapshot().unwrap(), restored.snapshot().unwrap());
+    assert_eq!(
+        source
+            .sql("SELECT series FROM pertisk_metrics")
+            .await
+            .unwrap(),
+        target
+            .sql("SELECT series FROM pertisk_metrics")
+            .await
+            .unwrap()
+    );
     for table in backup::TABLES {
         let sql = format!("SELECT COUNT(*) FROM {}", table.name);
         assert_eq!(
@@ -394,4 +404,173 @@ async fn backup_restore_on_disposable_databases() {
     drop(meta);
     drop(restored);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stored_and_legacy_metric_series_match() {
+    let Some(db) = database() else { return };
+    let cluster = format!("test-{}", uuid::Uuid::new_v4());
+    let mut r = resource(&cluster, "default");
+    r.node = "nœud-ไทย".into();
+    let base = (now_ms() / 60_000 - 3) * 60_000;
+    let mut metrics = Vec::new();
+    for i in 0..4 {
+        let mut m = metric(
+            &r,
+            base + i * 1000,
+            &format!("series-{i}"),
+            "series_metric",
+            i as f64,
+        );
+        m.labels.insert("label".into(), "valeur 'é'".into());
+        metrics.push(m);
+    }
+    let mut other = metrics[0].clone();
+    other.record_id = "other-series".into();
+    other.labels.insert("label".into(), "other".into());
+    metrics.push(other);
+    db.write(&Batch {
+        metrics,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let stored = db
+        .sql(&format!(
+            "SELECT COUNT(*), COUNT(series), COUNT(DISTINCT series) FROM pertisk_metrics WHERE cluster_id = '{cluster}'"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(stored[0][0].as_i64(), Some(5));
+    assert_eq!(stored[0][1].as_i64(), Some(5));
+    assert_eq!(stored[0][2].as_i64(), Some(2));
+
+    // Simulate records written before series identifiers were stored.
+    db.sql(&format!(
+        "INSERT INTO pertisk_metrics
+         (ts, cluster_id, namespace, node, pod, record_id, metric_name, severity, body, metric_value, payload, series)
+         SELECT ts, cluster_id, namespace, node, pod, record_id, metric_name, severity, body, metric_value, payload, NULL
+         FROM pertisk_metrics WHERE cluster_id = '{cluster}' AND record_id = 'series-3'"
+    ))
+    .await
+    .unwrap();
+
+    let q = query(&cluster, base, base + 10_000, "series_metric");
+    let scope = Scope {
+        cluster_id: Some(cluster.clone()),
+        namespace: None,
+    };
+    let result = db
+        .aggregate_metrics(&q, &scope, "avg", MetricSource::Raw)
+        .await
+        .unwrap();
+    assert_eq!(result.latest.len(), 2);
+    assert!(result.latest.iter().any(|m| m.record_id == "series-3"));
+
+    let url = std::env::var("PERTISK_TEST_GREPTIME_URL").unwrap();
+    let reopened = Greptime::new(&url, None, Retention::default()).unwrap();
+    reopened.init().await.unwrap();
+    let filled = reopened
+        .sql(&format!(
+            "SELECT COUNT(*), COUNT(series), COUNT(DISTINCT series) FROM pertisk_metrics WHERE cluster_id = '{cluster}'"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(filled, stored);
+
+    reopened.run_rollups().await.unwrap();
+    let mismatch = reopened
+        .sql(&format!(
+            "SELECT COUNT(*) FROM pertisk_metrics m WHERE m.cluster_id = '{cluster}'
+             AND m.series NOT IN (SELECT series FROM pertisk_metrics_1m WHERE cluster_id = '{cluster}')"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(mismatch[0][0].as_i64(), Some(0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dense_metric_queries_automatically_use_rollups() {
+    let Some(db) = database() else { return };
+    let cluster = format!("test-{}", uuid::Uuid::new_v4());
+    let r = resource(&cluster, "default");
+    let base = (now_ms() / 60_000 - 20) * 60_000;
+    db.write(&Batch {
+        metrics: vec![metric(&r, base, "dense-0", "dense_metric", 4.0)],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    // Double the number of stored samples until the automatic rollup threshold is exceeded.
+    let mut count = 1;
+    while count <= 100_000 {
+        db.sql(&format!(
+            "INSERT INTO pertisk_metrics
+             (ts, cluster_id, namespace, node, pod, record_id, metric_name, severity, body, metric_value, payload, series)
+             SELECT ts, cluster_id, namespace, node, pod, concat(record_id, '-copy-{count}'), metric_name,
+                    severity, body, metric_value, payload, series
+             FROM pertisk_metrics WHERE cluster_id = '{cluster}'"
+        ))
+        .await
+        .unwrap();
+        count *= 2;
+    }
+    // Mark the minute as changed if another test already created its rollup.
+    db.write(&Batch {
+        metrics: vec![metric(&r, base, "dense-0", "dense_metric", 4.0)],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    db.run_rollups().await.unwrap();
+
+    let scope = Scope {
+        cluster_id: Some(cluster.clone()),
+        namespace: None,
+    };
+    let q = query(&cluster, base, base + 15 * 60_000, "dense_metric");
+    let auto = db
+        .aggregate_metrics(&q, &scope, "avg", MetricSource::Auto)
+        .await
+        .unwrap();
+    assert_eq!(auto.source, "rollup");
+    assert_eq!(auto.points.len(), 1);
+    assert!((auto.points[0].value - 4.0).abs() < 1e-9);
+
+    // A sparse metric shares the same raw scan cost as the dense metric.
+    let sparse = query(&cluster, base, base + 15 * 60_000, "sparse_metric");
+    let result = db
+        .aggregate_metrics(&sparse, &scope, "avg", MetricSource::Auto)
+        .await
+        .unwrap();
+    assert_eq!(result.source, "rollup");
+    assert!(result.points.is_empty());
+    assert!(result.latest.is_empty());
+
+    let raw = db
+        .aggregate_metrics(&q, &scope, "avg", MetricSource::Raw)
+        .await
+        .unwrap();
+    assert_eq!(raw.source, "raw");
+    assert!((raw.points[0].value - 4.0).abs() < 1e-9);
+
+    let short = query(&cluster, base, base + 5 * 60_000, "dense_metric");
+    let result = db
+        .aggregate_metrics(&short, &scope, "avg", MetricSource::Auto)
+        .await
+        .unwrap();
+    assert_eq!(result.source, "raw");
+
+    let restricted = Scope {
+        cluster_id: Some(cluster.clone()),
+        namespace: Some("restricted".into()),
+    };
+    let hidden = db
+        .aggregate_metrics(&q, &restricted, "avg", MetricSource::Auto)
+        .await
+        .unwrap();
+    assert!(hidden.points.is_empty());
+    assert!(hidden.latest.is_empty());
 }

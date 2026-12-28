@@ -1,6 +1,6 @@
 image:
   repository: registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring
-  tag: lab-amd64-5
+  tag: lab-amd64-6
   pullPolicy: Always
 
 clusterId: lab-ha-13900hx
@@ -12,8 +12,14 @@ server:
     kubernetes.io/os: linux
     kubernetes.io/hostname: lab-ha-13900hx-wk-1
   persistence:
-    size: 1Gi
-    storageClass: nfs-client
+    # This cluster does not provision nfs-client volumes.
+    type: hostPath
+    hostPath:
+      path: /var/lib/pertisk-monitoring/server
+      node: lab-ha-13900hx-wk-1
+    preparePermissions: true
+    # The GreptimeDB image can initialize directory permissions on this runtime.
+    prepareImage: greptime/greptimedb:v1.3.3
   resources:
     requests:
       cpu: 50m
@@ -25,8 +31,13 @@ server:
 greptimedb:
   execProbes: true
   persistence:
-    size: 5Gi
-    storageClass: nfs-client
+    # This cluster does not provision nfs-client volumes.
+    type: hostPath
+    hostPath:
+      path: /var/lib/pertisk-monitoring/greptimedb
+      node: lab-ha-13900hx-wk-2
+    # GreptimeDB runs as root on this runtime and creates its own directory.
+    preparePermissions: false
   resources:
     requests:
       cpu: 50m

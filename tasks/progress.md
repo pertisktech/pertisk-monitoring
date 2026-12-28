@@ -12,7 +12,7 @@ Status: all planned features are implemented. Final release verification remains
 | 4. API and security | T16–T19 | Complete |
 | 5. Dashboard | T20–T24 | Complete |
 | 6. Alerts and custom dashboards | T25–T27 | Complete |
-| 7. Deployment and release | T28–T32 | Implemented; T28, T31, and T32 await final release verification |
+| 7. Deployment and release | T28–T32 | Implemented; T31 and T32 await final release verification |
 
 ## Verification
 
@@ -26,6 +26,18 @@ Status: all planned features are implemented. Final release verification remains
 - A backup created in the kind cluster passed verification. An earlier backup attempt during startup left the server unresponsive until Kubernetes restarted it; the server and agents recovered automatically. The cause was not reproduced by the subsequent successful backup.
 - npm audit reported no known vulnerabilities after dependency updates. OSV reported remaining Rust advisories for unmaintained crates and for the Kubernetes client's OpenSSL connector; this project uses the rustls connector.
 
+- `scripts/test-retention.py` passed in an isolated namespace on the local kind cluster. Uninstalling retained both volumes and both Secrets. Reinstalling restored logs, metrics, events, administrator login, and a saved search. Uninstalling with `retainData: false` removed the test data.
+- Chromium passed 40 page checks across ten dashboard pages, desktop and mobile viewports, and dark and light themes. Log searches, empty search results, and theme persistence were also checked. This testing found and fixed browser login failures over HTTP/2.
+- An initial three-minute load test caused GreptimeDB to exceed its 1,536 MiB memory limit. The Helm chart now sizes GreptimeDB buffers and caches to the container memory limit.
+- After this change, a three-minute test on the local kind cluster (Docker with 12 CPUs and 16 GB RAM, arm64) stored 360,000 records at 2,000 records per second: 1,000 logs and 1,000 metrics per second. All 360 batches succeeded without retries, and the stored record count matched. All 176 concurrent dashboard queries succeeded, with p95 latency of 1,214.5 ms. Sampled GreptimeDB memory peaked at 843 MiB.
+
+- Metric series identifiers are now stored during ingestion. The local kind upgrade backfilled all existing metrics. Storage integration tests on disposable GreptimeDB instances passed, including legacy metric queries, rollups, and backup and restore.
+- A three-minute test targeting 30,000 records per second on the local kind cluster stored 4,374,000 records at 24,109 records per second with the server and GreptimeDB each limited to 1 CPU. GreptimeDB, limited to 1,536 MiB, was evicted because its temporary volume exceeded 128 MiB. The chart now provides 2 GiB of temporary storage.
+- With the server limited to 2 CPUs and 2 GiB and GreptimeDB limited to 2 CPUs and 4 GiB, a three-minute test stored 5,352,000 records at 29,683.8 records per second: approximately 9,895 logs and 19,789 metrics per second. All 1,784 batches succeeded without retries, and stored counts matched. All 132 concurrent dashboard queries succeeded, with p95 latency of 1,563.5 ms. Neither pod restarted.
+- A subsequent 30-second test with queued database reads stored 879,000 records at 28,932.2 records per second without ingestion or query failures. After restoring the default local resources, Chromium loaded the hardware and performance pages and their charts without API errors. Five additional one-hour metric queries over the accumulated load-test data succeeded on those smaller resources, but the browser check took about two minutes overall.
+
+- Automatic metric queries now use rollups for ranges of at least 15 minutes when the total volume exceeds 100,000 samples. This also helps sparse metrics, because raw queries scan every metric in the time range. On the local kind cluster with default resources, one-hour load-test queries for average, sum, and rate completed in 39–84 ms, compared with 2.7, 3.8, and 13.0 seconds previously using raw data. Five concurrent dashboard metric queries completed in 0.7–1.4 seconds. Chromium loaded the hardware page with seven charts and the performance page with four charts without API errors; the full browser check took 17 seconds, compared with 96 seconds when only dense metrics used rollups. Of 48 metric and performance requests during that check, median latency was 693 ms and p95 was 2,583 ms. All four storage integration tests and Clippy passed.
+
 ## Lab cluster deployment
 
 - The `pertisk-monitoring` release runs in namespace `pertisk-monitoring` on `lab-ha-13900hx`, using `deploy/lab-ha-13900hx-values.yaml`. The server, GreptimeDB, and agents on all six nodes are ready.
@@ -33,12 +45,16 @@ Status: all planned features are implemented. Final release verification remains
 - GreptimeDB stores logs from all six nodes, node metrics, container metrics mapped to pods, and Kubernetes events. Agents deliver telemetry over HTTP/3.
 - Helm chart `pertisk-monitoring` 0.1.0 was published to https://charts.tools.thaidevops.co and downloaded to upgrade the lab release. The published chart defaults to the linux/amd64 lab image in `registry.tools.thaidevops.co`.
 
+- The lab `nfs-client` StorageClass did not provision volumes for the monitoring claims. The server and GreptimeDB now use direct host directories pinned to `lab-ha-13900hx-wk-1` and `lab-ha-13900hx-wk-2`. Existing data was copied while both services were stopped. Replacing both pods preserved telemetry, logs from all six nodes, and a server metadata marker file.
+- Helm release revision 12 runs image `lab-amd64-6`, including stored metric series and automatic rollups. All eight pods are ready without restarts. Existing telemetry and server metadata were retained, and all existing metrics received series identifiers. All six agents resumed delivery over HTTP/3. The server took about two minutes to start while GreptimeDB restarted and metrics were backfilled.
+- The saved Helm release values now match the running deployment, with permission preparation disabled for GreptimeDB because it runs as root on this cluster.
+- Helm chart `pertisk-monitoring` 0.1.1 was published to https://charts.tools.thaidevops.co with image `lab-amd64-6`. The downloaded chart matches the uploaded package. The browser displays the initial administrator setup page through the ingress after the upgrade.
+
 ## Remaining release checks
 
-1. Verify Helm uninstall with retained data and reinstall from the retained volumes.
-2. Run a sustained load test and the full desktop and mobile browser matrix in both themes.
-3. Create the initial administrator on the lab dashboard and verify authenticated dashboard views through the ingress.
-4. Publish a version tag to run the multi-architecture release workflow.
+1. Run longer endurance and physical disk exhaustion tests.
+2. Create the initial administrator on the lab dashboard and verify authenticated dashboard views through the ingress.
+3. Publish a version tag to run the multi-architecture release workflow.
 
 ## Confirmed decisions
 

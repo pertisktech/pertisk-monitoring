@@ -2,6 +2,6 @@ apiVersion: v2
 name: pertisk-monitoring
 description: Kubernetes monitoring, logs, and dashboards with HTTP/3 and GreptimeDB
 type: application
-version: 0.1.0
+version: 0.1.1
 appVersion: "0.1.0"
 kubeVersion: ">=1.27.0-0"

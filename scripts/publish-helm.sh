@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHART="$ROOT/deploy/helm/pertisk-monitoring"
 REPO_URL="${HELM_CHART_REPO_URL:-https://charts.tools.thaidevops.co}"
 REPO_URL="${REPO_URL%/}"
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-$(awk '/^version:/ {print $2; exit}' "$CHART/Chart.yaml")}"
 RELEASE_DIR="${RELEASE_DIR:-$ROOT/dist}"
 
 if [[ "${PACKAGE_ONLY:-0}" != 1 && -z "${HELM_CHART_TOKEN:-}" ]]; then
