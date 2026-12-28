@@ -69,21 +69,36 @@ spec:
               containerPort: 4000
               protocol: TCP
           startupProbe:
+            {{- if .Values.greptimedb.execProbes }}
+            exec:
+              command: ["curl", "-fsS", "--max-time", "3", "-o", "/dev/null", "http://127.0.0.1:4000/v1/health"]
+            {{- else }}
             httpGet:
               path: /v1/health
               port: http
+            {{- end }}
             periodSeconds: 5
             failureThreshold: 60
           livenessProbe:
+            {{- if .Values.greptimedb.execProbes }}
+            exec:
+              command: ["curl", "-fsS", "--max-time", "3", "-o", "/dev/null", "http://127.0.0.1:4000/v1/health"]
+            {{- else }}
             httpGet:
               path: /v1/health
               port: http
+            {{- end }}
             periodSeconds: 15
             timeoutSeconds: 5
           readinessProbe:
+            {{- if .Values.greptimedb.execProbes }}
+            exec:
+              command: ["curl", "-fsS", "--max-time", "3", "-o", "/dev/null", "http://127.0.0.1:4000/v1/health"]
+            {{- else }}
             httpGet:
               path: /v1/health
               port: http
+            {{- end }}
             periodSeconds: 5
             timeoutSeconds: 5
           resources:

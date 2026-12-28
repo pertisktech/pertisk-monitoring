@@ -155,16 +155,21 @@ async fn common_middleware(State(app): State<App>, req: Request, next: Next) -> 
         let origin_ok = match req.headers().get(header::ORIGIN) {
             None => true,
             Some(origin) => {
-                let host = req
-                    .headers()
-                    .get(header::HOST)
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("");
-                origin
-                    .to_str()
-                    .ok()
-                    .and_then(|o| o.split_once("://").map(|(_, h)| h == host))
-                    .unwrap_or(false)
+                // HTTP/2 and HTTP/3 carry the host in the :authority pseudo-header.
+                let authority = req.uri().authority().map(|a| a.as_str());
+                let host = match req.headers().get(header::HOST) {
+                    Some(value) => value
+                        .to_str()
+                        .ok()
+                        .filter(|host| authority.is_none_or(|a| a.eq_ignore_ascii_case(host))),
+                    None => authority,
+                };
+                match (origin.to_str().ok().and_then(|o| o.split_once("://")), host) {
+                    (Some((_, origin_host)), Some(host)) => {
+                        !host.is_empty() && origin_host.eq_ignore_ascii_case(host)
+                    }
+                    _ => false,
+                }
             }
         };
         if !csrf || !origin_ok {
@@ -755,6 +760,7 @@ async fn main() -> Result<()> {
     let (c, command) = Config::load_with_command()?;
     let mut allowed = vec![
         "LISTEN",
+        "INGRESS_HTTP_LISTEN",
         "QUIC_LISTEN",
         "TLS_CERT",
         "TLS_KEY",
@@ -812,6 +818,16 @@ async fn main() -> Result<()> {
         tls.is_some() || listen.ip().is_loopback(),
         "TLS is required when listening on a non-loopback address"
     );
+    let ingress_listen: Option<SocketAddr> = match c.get("INGRESS_HTTP_LISTEN") {
+        Some(v) => Some(v.parse().context("invalid PERTISK_INGRESS_HTTP_LISTEN")?),
+        None => None,
+    };
+    if let Some(addr) = ingress_listen {
+        ensure!(
+            addr.port() != listen.port(),
+            "PERTISK_INGRESS_HTTP_LISTEN must use a different port from PERTISK_LISTEN"
+        );
+    }
     let notifier = Arc::new(pertisk_alerts::notify::Notifier::from_config(&c)?);
     let retries = match c.get("GREPTIME_RETRIES") {
         Some(v) => v
@@ -931,6 +947,25 @@ async fn main() -> Result<()> {
         .get("BACKUP_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| data_dir.join("backups"));
+    // Remove incomplete backups left behind if the previous server process stopped.
+    if let Ok(entries) = std::fs::read_dir(&ext.backup_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if let Some(id) = name.strip_prefix(".partial-") {
+                let recognized = id.split_once('-').is_some_and(|(timestamp, suffix)| {
+                    !timestamp.is_empty()
+                        && timestamp.bytes().all(|b| b.is_ascii_digit())
+                        && uuid::Uuid::parse_str(suffix).is_ok()
+                });
+                if recognized && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    if let Err(e) = std::fs::remove_dir_all(entry.path()) {
+                        tracing::warn!("Could not remove incomplete backup {name}: {e}");
+                    }
+                }
+            }
+        }
+    }
     ext.min_free_bytes = min_free_bytes;
     ext.backup_timeout = Duration::from_secs(backup_timeout);
     ext.metrics_token = metrics_token;
@@ -1004,8 +1039,37 @@ async fn main() -> Result<()> {
     } else {
         None
     };
+    let ingress = if let Some(addr) = ingress_listen {
+        let ingress_listener = tokio::net::TcpListener::bind(addr).await?;
+        tracing::info!("Ingress HTTP listening on {}", addr);
+        // The ingress controller advertises its own public HTTP/3 endpoint.
+        let ingress_router = router.clone().layer(axum::middleware::map_response(
+            |mut response: axum::response::Response| async move {
+                response.headers_mut().remove("alt-svc");
+                response
+            },
+        ));
+        Some(tokio::spawn(serve_tcp(
+            ingress_listener,
+            ingress_router,
+            None,
+        )))
+    } else {
+        None
+    };
+    let ingress_finished = async {
+        if let Some(task) = ingress {
+            match task.await {
+                Ok(r) => r,
+                Err(e) => Err(anyhow::anyhow!("Ingress HTTP listener failed: {e}")),
+            }
+        } else {
+            std::future::pending::<Result<()>>().await
+        }
+    };
     let result = tokio::select! {
         r = serve_tcp(listener, router, tls) => r,
+        r = ingress_finished => r,
         _ = shutdown() => Ok(()),
     };
     if let Some(q) = quic {

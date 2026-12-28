@@ -179,6 +179,33 @@ The default Service is `ClusterIP`. Set `service.type` to `NodePort` or `LoadBal
 
 An optional Ingress forwards HTTPS traffic to the server. Configure the ingress controller to use HTTPS for backend connections. Standard Ingress resources carry TCP traffic; expose the NodePort or LoadBalancer Service as well to provide HTTP/3.
 
+For `ingress.className: pertisk-proxy`, the chart creates a separate HTTP backend Service on port 8080. The ingress controller terminates public TLS. Agents continue to connect to the HTTPS and HTTP/3 Service. Set `ingress.backendProtocol` to `http` or `https` to override the automatic choice, and use `ingress.from` to restrict which pods can reach the HTTP backend. The lab deployment is configured in `deploy/lab-ha-13900hx-values.yaml`.
+
+If the cluster does not add the standard `kubernetes.io/metadata.name` label to namespaces, configure `networkPolicy.dnsEgress` with the DNS servers allowed for that cluster.
+
+Set `greptimedb.execProbes: true` when the CNI prevents host health checks from reaching GreptimeDB. This requires `curl` in the GreptimeDB image, which the default image includes.
+
+### Publishing the Helm chart
+
+Publish the chart to the Pertisk chart repository with credentials supplied through environment variables:
+
+```bash
+HELM_USER=admin VERSION=0.1.0 \
+  IMAGE_REPOSITORY=registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring \
+  IMAGE_TAG=lab-amd64-4 \
+  scripts/publish-helm.sh
+```
+
+The script also requires `HELM_PASSWORD`, or alternatively `HELM_CHART_TOKEN`. `IMAGE_REPOSITORY` and `IMAGE_TAG` optionally override the default image in the packaged chart. Set `PACKAGE_ONLY=1` to package the chart without uploading it. Use a new chart version for each published change.
+
+```bash
+helm repo add pertisk https://charts.tools.thaidevops.co
+helm repo update pertisk
+helm upgrade --install pertisk-monitoring pertisk/pertisk-monitoring \
+  --namespace pertisk-monitoring --create-namespace \
+  -f deploy/lab-ha-13900hx-values.yaml
+```
+
 NetworkPolicies restrict GreptimeDB to the server and any peers listed in `networkPolicy.greptimedbBackupFrom`. Restrict dashboard and ingestion clients with `networkPolicy.serverIngressFrom`. Enforcement requires a CNI that supports NetworkPolicy.
 
 The default Kubernetes API egress rules allow TCP ports 443 and 6443. If the cluster's API server uses another address or port, configure `networkPolicy.kubernetesApiEgress` accordingly. Agents can scrape TCP endpoints across the cluster because application metrics ports are discovered dynamically; narrow this with `networkPolicy.agentScrapeEgress`.
@@ -192,6 +219,8 @@ The agent namespace must allow host-path mounts. If Pod Security Admission is en
 Set `server.persistence.storageClass` and `greptimedb.persistence.storageClass` to select storage classes. Empty values use the cluster default. Set `existingClaim` under either persistence section to use a pre-created volume.
 
 GreptimeDB enables synchronous WAL writes by default (`greptimedb.syncWrite: true`). This flushes WAL writes to the underlying storage before acknowledging them. It reduces write throughput and improves protection against process crashes and host failures. Actual durability still depends on the storage system. A standalone database and a single server do not provide high availability.
+
+For backup creation and restore instructions, see [operations documentation](operations.md#backup).
 
 ## Upgrade and uninstall
 
@@ -214,6 +243,16 @@ kubectl --kubeconfig "$MONITORING_KUBECONFIG" --context "$MONITORING_CONTEXT" \
 ```
 
 Agent host directories remain on the nodes after uninstalling. Remove them manually if their queued data is no longer needed. Deleting the entire namespace also deletes its persistent volumes and Secrets.
+
+### Verify retention on the local cluster
+
+With the local kind cluster running, execute:
+
+```sh
+python3 scripts/test-retention.py --tag local
+```
+
+The test creates a separate namespace in the local kind cluster. It checks that uninstalling preserves volumes, Secrets, telemetry, administrator credentials, and saved searches, and that reinstalling restores access to them. It then verifies removal with `retainData: false` and deletes the test namespace.
 
 ## Releases
 

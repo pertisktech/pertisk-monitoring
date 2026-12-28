@@ -7,6 +7,11 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
+  {{- with .Values.service.ipFamily }}
+  ipFamilyPolicy: SingleStack
+  ipFamilies:
+    - {{ . }}
+  {{- end }}
   type: {{ .Values.service.type }}
   selector:
     {{- include "pertisk.selectorLabels" (dict "root" . "component" "server") | nindent 4 }}
@@ -35,6 +40,11 @@ kind: Service
 metadata:
   {{- include "pertisk.metadata" (dict "root" . "component" "server" "suffix" "server") | nindent 2 }}
 spec:
+  {{- with .Values.service.ipFamily }}
+  ipFamilyPolicy: SingleStack
+  ipFamilies:
+    - {{ . }}
+  {{- end }}
   clusterIP: None
   selector:
     {{- include "pertisk.selectorLabels" (dict "root" . "component" "server") | nindent 4 }}
@@ -54,6 +64,11 @@ kind: Service
 metadata:
   {{- include "pertisk.metadata" (dict "root" . "component" "greptimedb" "suffix" "greptimedb") | nindent 2 }}
 spec:
+  {{- with .Values.service.ipFamily }}
+  ipFamilyPolicy: SingleStack
+  ipFamilies:
+    - {{ . }}
+  {{- end }}
   type: ClusterIP
   selector:
     {{- include "pertisk.selectorLabels" (dict "root" . "component" "greptimedb") | nindent 4 }}
@@ -68,6 +83,11 @@ kind: Service
 metadata:
   {{- include "pertisk.metadata" (dict "root" . "component" "greptimedb" "suffix" "greptimedb-headless") | nindent 2 }}
 spec:
+  {{- with .Values.service.ipFamily }}
+  ipFamilyPolicy: SingleStack
+  ipFamilies:
+    - {{ . }}
+  {{- end }}
   clusterIP: None
   selector:
     {{- include "pertisk.selectorLabels" (dict "root" . "component" "greptimedb") | nindent 4 }}
@@ -76,6 +96,27 @@ spec:
       protocol: TCP
       port: 4000
       targetPort: http
+{{- end }}
+{{- if eq (include "pertisk.ingressHTTP" .) "true" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "pertisk.metadata" (dict "root" . "component" "server" "suffix" "ingress") | nindent 2 }}
+spec:
+  {{- with .Values.service.ipFamily }}
+  ipFamilyPolicy: SingleStack
+  ipFamilies:
+    - {{ . }}
+  {{- end }}
+  type: ClusterIP
+  selector:
+    {{- include "pertisk.selectorLabels" (dict "root" . "component" "server") | nindent 4 }}
+  ports:
+    - name: http
+      protocol: TCP
+      port: {{ .Values.ingress.httpPort }}
+      targetPort: ingress-http
 {{- end }}
 {{- if .Values.ingress.enabled }}
 ---
@@ -103,7 +144,13 @@ spec:
             pathType: Prefix
             backend:
               service:
+                {{- if eq (include "pertisk.ingressHTTP" .) "true" }}
+                name: {{ include "pertisk.fullname" . }}-ingress
+                port:
+                  number: {{ .Values.ingress.httpPort }}
+                {{- else }}
                 name: {{ include "pertisk.fullname" . }}
                 port:
                   name: https
+                {{- end }}
 {{- end }}

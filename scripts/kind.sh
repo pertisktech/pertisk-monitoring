@@ -130,7 +130,8 @@ EOF
   fi
 
   if [[ -s "$TLS_DIR/tls.crt" && -s "$TLS_DIR/tls.key" ]] &&
-     openssl x509 -checkend 604800 -noout -in "$TLS_DIR/tls.crt" >/dev/null; then
+     openssl x509 -checkend 604800 -noout -in "$TLS_DIR/tls.crt" >/dev/null &&
+     openssl x509 -noout -text -in "$TLS_DIR/tls.crt" | grep -q 'X509v3 Authority Key Identifier'; then
     openssl verify -CAfile "$TLS_DIR/ca.crt" "$TLS_DIR/tls.crt" >/dev/null
     return
   fi
@@ -147,6 +148,8 @@ CN = pertisk-monitoring
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature,keyEncipherment
 extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
 subjectAltName = DNS:pertisk-monitoring,DNS:pertisk-monitoring.pertisk-monitoring,DNS:pertisk-monitoring.pertisk-monitoring.svc,DNS:pertisk-monitoring.pertisk-monitoring.svc.cluster.local,DNS:pertisk-monitoring-server-0.pertisk-monitoring-server.pertisk-monitoring.svc.cluster.local,DNS:localhost,IP:127.0.0.1,IP:::1
 EOF
   if ! (

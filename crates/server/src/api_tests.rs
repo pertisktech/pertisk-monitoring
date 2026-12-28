@@ -141,6 +141,79 @@ async fn user(app: &App, admin: &str, name: &str, role: &str, scope: Value) -> S
     session(&h)
 }
 
+#[tokio::test]
+async fn origin_checks_support_http1_http2_and_http3() {
+    let f = fixture();
+    let cases = [
+        (
+            "/api/v1/auth/setup",
+            Some("monitor.test"),
+            "https://monitor.test",
+            true,
+        ),
+        (
+            "https://monitor.test/api/v1/auth/setup",
+            None,
+            "https://monitor.test",
+            true,
+        ),
+        (
+            "https://monitor.test/api/v1/auth/setup",
+            Some("monitor.test"),
+            "https://monitor.test",
+            true,
+        ),
+        (
+            "https://monitor.test/api/v1/auth/setup",
+            None,
+            "https://other.test",
+            false,
+        ),
+        (
+            "/api/v1/auth/setup",
+            Some("monitor.test"),
+            "https://other.test",
+            false,
+        ),
+        (
+            "https://monitor.test/api/v1/auth/setup",
+            Some("other.test"),
+            "https://other.test",
+            false,
+        ),
+        ("/api/v1/auth/setup", None, "https://monitor.test", false),
+    ];
+    for (uri, host, origin, allowed) in cases {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("x-pertisk-csrf", "1")
+            .header("origin", origin)
+            .header("content-type", "application/json");
+        if let Some(host) = host {
+            req = req.header("host", host);
+        }
+        // An invalid body reaches request validation only when the origin check passes.
+        let response = router(f.app.clone())
+            .oneshot(req.body(Body::from("{}")).unwrap())
+            .await
+            .unwrap();
+        if allowed {
+            assert_ne!(
+                response.status(),
+                StatusCode::FORBIDDEN,
+                "{uri} {host:?} {origin}"
+            );
+        } else {
+            assert_eq!(
+                response.status(),
+                StatusCode::FORBIDDEN,
+                "{uri} {host:?} {origin}"
+            );
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn authentication_revocation_and_audit() {
     let f = fixture();

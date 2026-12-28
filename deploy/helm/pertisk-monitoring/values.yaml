@@ -4,6 +4,8 @@ image:
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
+# Enable on clusters that inject the Kubernetes API address only through service links.
+enableServiceLinks: false
 fullnameOverride: ""
 clusterId: default
 
@@ -52,10 +54,15 @@ server:
   tolerations: []
   affinity: {}
   podAnnotations: {}
+  # Disable on runtimes that terminate long-running init containers.
+  # The server itself retries database connections.
+  waitForDatabase: true
   startupTimeoutSeconds: 300
 
 service:
   type: ClusterIP
+  # Optional single IP family: IPv4 or IPv6.
+  ipFamily: ""
   port: 8443
   annotations: {}
   nodePorts:
@@ -69,9 +76,17 @@ ingress:
   host: monitoring.example.com
   annotations: {}
   tlsSecret: ""
+  # auto uses HTTP for pertisk-proxy and HTTPS for other ingress controllers.
+  # HTTP terminates TLS at the ingress controller; agents continue to use HTTPS/HTTP3.
+  backendProtocol: auto
+  httpPort: 8080
+  # Restrict the optional HTTP backend to these ingress controller pods.
+  from: []
 
 greptimedb:
   enabled: true
+  # Use local probes when the CNI blocks host health checks.
+  execProbes: false
   image:
     repository: greptime/greptimedb
     tag: v1.3.3
@@ -158,6 +173,9 @@ networkPolicy:
   enabled: true
   # Empty allows clients to reach the authenticated HTTPS and HTTP/3 server.
   serverIngressFrom: []
+  # Override DNS egress for clusters whose kube-system namespace lacks the
+  # standard kubernetes.io/metadata.name label.
+  dnsEgress: []
   # Some CNIs evaluate egress after translating the Kubernetes Service address.
   # Adjust these rules to the actual API server addresses and ports if needed.
   kubernetesApiEgress:

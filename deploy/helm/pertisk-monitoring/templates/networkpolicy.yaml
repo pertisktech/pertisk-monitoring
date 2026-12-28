@@ -19,6 +19,19 @@ spec:
           port: {{ .Values.server.port }}
         - protocol: UDP
           port: {{ .Values.server.port }}
+        {{- if and (eq (include "pertisk.ingressHTTP" .) "true") (not $np.serverIngressFrom) (not .Values.ingress.from) }}
+        - protocol: TCP
+          port: {{ .Values.ingress.httpPort }}
+        {{- end }}
+    {{- if and (eq (include "pertisk.ingressHTTP" .) "true") (or $np.serverIngressFrom .Values.ingress.from) }}
+    - {{- with (.Values.ingress.from | default $np.serverIngressFrom) }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.ingress.httpPort }}
+    {{- end }}
   egress:
     {{- include "pertisk.dnsEgress" . | nindent 4 }}
     {{- if .Values.server.kubernetes }}

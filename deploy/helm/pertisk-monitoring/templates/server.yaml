@@ -27,6 +27,7 @@ spec:
       terminationGracePeriodSeconds: 30
       securityContext:
         {{- include "pertisk.podSecurity" . | nindent 8 }}
+      {{- if ne (get .Values.server "waitForDatabase") false }}
       initContainers:
         - name: wait-for-greptimedb
           image: {{ include "pertisk.image" (dict "root" . "override" .Values.server.image) | quote }}
@@ -80,6 +81,9 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+      {{- else }}
+      initContainers: []
+      {{- end }}
       containers:
         - name: server
           image: {{ include "pertisk.image" (dict "root" . "override" .Values.server.image) | quote }}
@@ -92,9 +96,18 @@ spec:
             - name: http3
               containerPort: {{ .Values.server.port }}
               protocol: UDP
+            {{- if eq (include "pertisk.ingressHTTP" .) "true" }}
+            - name: ingress-http
+              containerPort: {{ .Values.ingress.httpPort }}
+              protocol: TCP
+            {{- end }}
           env:
             - name: PERTISK_LISTEN
               value: {{ printf "0.0.0.0:%v" .Values.server.port | quote }}
+            {{- if eq (include "pertisk.ingressHTTP" .) "true" }}
+            - name: PERTISK_INGRESS_HTTP_LISTEN
+              value: {{ printf "0.0.0.0:%v" .Values.ingress.httpPort | quote }}
+            {{- end }}
             - name: PERTISK_TLS_CERT
               value: /etc/pertisk/tls/tls.crt
             - name: PERTISK_TLS_KEY

@@ -1,0 +1,81 @@
+image:
+  repository: registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring
+  tag: lab-amd64-5
+  pullPolicy: Always
+
+clusterId: lab-ha-13900hx
+enableServiceLinks: true
+
+server:
+  waitForDatabase: false
+  nodeSelector:
+    kubernetes.io/os: linux
+    kubernetes.io/hostname: lab-ha-13900hx-wk-1
+  persistence:
+    size: 1Gi
+    storageClass: nfs-client
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+greptimedb:
+  execProbes: true
+  persistence:
+    size: 5Gi
+    storageClass: nfs-client
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1536Mi
+
+agent:
+  intervalSeconds: 5
+  logSource: api
+  persistence:
+    type: emptyDir
+
+ingress:
+  enabled: true
+  className: pertisk-proxy
+  host: monitor.13900hx.pertisk.com
+  tlsSecret: 13900hx-pertisk-com-tls
+  backendProtocol: http
+  httpPort: 8080
+
+networkPolicy:
+  kubernetesApiEgress:
+    - to:
+        - ipBlock:
+            cidr: 10.1.1.241/32
+        - ipBlock:
+            cidr: 10.1.1.250/32
+        - ipBlock:
+            cidr: 10.1.1.246/32
+        - ipBlock:
+            cidr: 10.1.1.245/32
+      ports:
+        - protocol: TCP
+          port: 6443
+  dnsEgress:
+    - to:
+        - ipBlock:
+            cidr: 10.96.0.10/32
+        - ipBlock:
+            cidr: fd00:10:96::a1cb/128
+        - ipBlock:
+            cidr: 10.244.0.0/16
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+service:
+  ipFamily: IPv4

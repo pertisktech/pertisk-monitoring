@@ -22,4 +22,4 @@ Pertisk Monitoring is a self-hosted platform for Kubernetes monitoring and loggi
 
 A user installs the Helm chart into a Kubernetes cluster, signs in, and sees live and historical data for nodes, workloads, and pods. From a chart, the user can open the related logs and Kubernetes events for the same time range. Data survives server and agent restarts, and old data is removed automatically according to retention settings.
 
-All work starts as planned. GreptimeDB is the selected telemetry database. Other technology choices and performance targets are proposed defaults to validate during implementation.
+The planned features are implemented. See [progress.md](progress.md) for verification results and remaining release checks.

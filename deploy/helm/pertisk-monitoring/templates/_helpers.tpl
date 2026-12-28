@@ -125,7 +125,7 @@ capabilities:
 {{- end -}}
 
 {{- define "pertisk.podCommon" -}}
-enableServiceLinks: false
+enableServiceLinks: {{ if .Values.enableServiceLinks }}true{{ else }}false{{ end }}
 {{- with .Values.imagePullSecrets }}
 imagePullSecrets:
 {{ toYaml . | indent 0 }}
@@ -157,7 +157,19 @@ helm.sh/resource-policy: keep
 {{ .persistence.existingClaim | default (printf "%s-%s-data" (include "pertisk.fullname" .root) .component) }}
 {{- end -}}
 
+{{- define "pertisk.ingressHTTP" -}}
+{{- $i := .Values.ingress -}}
+{{- $protocol := $i.backendProtocol | default "auto" -}}
+{{- if not (has $protocol (list "auto" "http" "https")) -}}
+{{- fail "ingress.backendProtocol must be auto, http, or https" -}}
+{{- end -}}
+{{- if and $i.enabled (or (eq $protocol "http") (and (eq $protocol "auto") (eq $i.className "pertisk-proxy"))) -}}true{{- else -}}false{{- end -}}
+{{- end -}}
+
 {{- define "pertisk.dnsEgress" -}}
+{{- if .Values.networkPolicy.dnsEgress -}}
+{{ toYaml .Values.networkPolicy.dnsEgress }}
+{{- else }}
 - to:
     - namespaceSelector:
         matchLabels:
@@ -170,4 +182,5 @@ helm.sh/resource-policy: keep
       port: 53
     - protocol: TCP
       port: 53
+{{- end }}
 {{- end }}

@@ -307,13 +307,13 @@ Build a thin end-to-end slice early: collect one CPU metric and one log stream, 
 
 ### Completion sequence
 
-The initial end-to-end version is running locally. Complete the first release in this order:
+The planned features are implemented and have been deployed to a dedicated local kind cluster:
 
-1. Finish storage integration, database-side aggregation, PromQL queries, and storage integration tests (T04, T07–T10).
-2. Finish log rotation, Kubernetes API log collection, hardware and GPU metrics, and streaming Kubernetes watches (T11–T15).
-3. Publish the API contract and finish the dashboard, notifications, and custom dashboards (T16–T27).
-4. Add container images, Helm deployment, a local kind environment, backups, self-monitoring, and rollups (T05, T28–T30).
-5. Run end-to-end verification in a dedicated local kind cluster and prepare release documentation (T31–T32).
+1. Storage integration, database-side aggregation, PromQL queries, and storage integration tests (T04, T07–T10): complete.
+2. Log rotation, Kubernetes API log collection, hardware and GPU metrics, and streaming Kubernetes watches (T11–T15): complete.
+3. API contract, dashboard, notifications, and custom dashboards (T16–T27): complete.
+4. Container images, Helm deployment, a local kind environment, backups, self-monitoring, and rollups (T05, T28–T30): implemented; uninstall verification remains.
+5. End-to-end verification and release documentation (T31–T32): initial verification and documentation are complete. The platform runs on the `lab-ha-13900hx` cluster at https://monitor.13900hx.pertisk.com, and Helm chart 0.1.0 is published to https://charts.tools.thaidevops.co. Sustained load testing and publishing the multi-architecture release remain.
 
 Track the verified status of each task in [implementation.md](implementation.md) and [progress.md](progress.md).
 

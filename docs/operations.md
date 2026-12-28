@@ -61,7 +61,7 @@ server:
       value: oncall@example.com
 ```
 
-The default Helm notification egress policy allows HTTP and HTTPS. For email, append the SMTP port to `networkPolicy.serverNotificationEgress`, retaining the existing rules if webhooks are also used.
+The default Helm notification egress policy allows TCP ports 80, 443, 465, and 587. Add any custom notification ports to `networkPolicy.serverNotificationEgress`.
 
 Administrators can send test notifications and review delivery history in the dashboard. Alerts send notifications when they fire and when they resolve.
 

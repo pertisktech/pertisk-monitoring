@@ -129,6 +129,14 @@ impl State {
 
     fn record(&self, kind: &str, v: &Value) -> Result<(String, ResourceRecord)> {
         let mut r = convert(kind, v, &self.cluster);
+        // Pertisk KOS can omit UIDs from built-in namespaces.
+        if r.uid.is_empty() && kind == "Namespace" && !r.name.is_empty() {
+            r.uid = format!(
+                "namespace:{}:{}",
+                r.name,
+                s(v, "/metadata/creationTimestamp")
+            );
+        }
         if r.uid.is_empty() {
             bail!("Kubernetes {kind} object has no UID");
         }

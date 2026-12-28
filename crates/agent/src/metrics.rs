@@ -463,9 +463,17 @@ impl Collector {
         }
 
         let cgroups = crate::containers::find(&self.cgroup_root, &self.mapping);
+        if self.cgroup_root.join("k8s.io").is_dir() {
+            self.mapping.index_processes(&self.proc_root);
+        }
         let mut mapped = Vec::new();
         for path in cgroups {
-            let r = self.mapping.resolve(&path, &self.resource);
+            if self.mapping.is_pause_container(&path, &self.proc_root) {
+                continue;
+            }
+            let r = self
+                .mapping
+                .resolve_with_proc(&path, &self.resource, &self.proc_root);
             self.container(&path, &r, out);
             mapped.push((path, r));
         }
