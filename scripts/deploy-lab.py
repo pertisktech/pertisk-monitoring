@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -113,6 +114,72 @@ def ready(node):
             for c in node.get("status", {}).get("conditions", [])
         )
     )
+
+
+def read_manifest(manifest, temp):
+    chart = temp / "read-manifest"
+    (chart / "templates").mkdir(parents=True, exist_ok=True)
+    (chart / "Chart.yaml").write_text("apiVersion: v2\nname: read-manifest\nversion: 0.0.0\n")
+    (chart / "templates" / "values.yaml").write_text(
+        "{{ range .Values.documents }}{{ fromYaml . | toJson }}\n{{ end }}\n"
+    )
+    path = temp / "manifest.json"
+    path.write_text(json.dumps({"documents": re.split(r"(?m)^---\s*$", manifest)}))
+    output = run(["helm", "template", "read-manifest", chart, "-f", path]).stdout
+    documents = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    return [d for d in documents if d.get("kind") in ("StatefulSet", "DaemonSet")]
+
+
+def stale_fields(desired, live):
+    """Find fields that pertisk-kos retained after they were removed or changed."""
+    stale = []
+
+    def named(items):
+        return {item["name"]: item for item in (items or [])}
+
+    def compare(wanted, actual, path):
+        for name in sorted(set(actual) - set(wanted)):
+            stale.append(f"{path}.{name}")
+
+    def exclusive(wanted, actual, keys, path):
+        wanted = wanted or {}
+        actual = actual or {}
+        for key in keys:
+            if key in actual and key not in wanted:
+                stale.append(f"{path}.{key}")
+
+    want = desired["spec"]["template"]["spec"]
+    have = live["spec"]["template"]["spec"]
+    want_volumes = named(want.get("volumes"))
+    have_volumes = named(have.get("volumes"))
+    compare(want_volumes, have_volumes, "volumes")
+    for name in want_volumes.keys() & have_volumes.keys():
+        exclusive(
+            want_volumes[name], have_volumes[name],
+            ("hostPath", "emptyDir", "persistentVolumeClaim", "nfs", "configMap", "secret", "projected"),
+            f"volumes.{name}",
+        )
+
+    for group in ("containers", "initContainers"):
+        wanted = named(want.get(group))
+        actual = named(have.get(group))
+        compare(wanted, actual, group)
+        for name in wanted.keys() & actual.keys():
+            w, a = wanted[name], actual[name]
+            path = f"{group}.{name}"
+            for field in ("volumeMounts", "env"):
+                wm, am = named(w.get(field)), named(a.get(field))
+                compare(wm, am, f"{path}.{field}")
+                if field == "env":
+                    for env in wm.keys() & am.keys():
+                        exclusive(wm[env], am[env], ("value", "valueFrom"), f"{path}.env.{env}")
+            for probe in ("livenessProbe", "readinessProbe", "startupProbe"):
+                exclusive(
+                    w.get(probe), a.get(probe),
+                    ("exec", "httpGet", "tcpSocket", "grpc"),
+                    f"{path}.{probe}",
+                )
+    return stale
 
 
 def main():
@@ -310,6 +377,78 @@ def main():
             "--namespace", args.namespace, "--create-namespace",
             "-f", output, "--timeout", "10m",
         ], capture=False)
+
+        manifest = run(helm + ["get", "manifest", RELEASE, "-n", args.namespace]).stdout
+        documents = read_manifest(manifest, temp)
+        order = {"pertisk-monitoring-greptimedb": 0, "pertisk-monitoring-server": 1}
+        documents.sort(key=lambda d: order.get(d["metadata"]["name"], 2))
+        namespace = kubectl + ["-n", args.namespace]
+
+        for desired in documents:
+            kind = desired["kind"]
+            name = desired["metadata"]["name"]
+            live = get(kind.lower(), name, args.namespace)
+            stale = stale_fields(desired, live)
+            if not stale:
+                continue
+
+            print(f"Recreating {kind}/{name} to remove retained fields: {', '.join(stale)}",
+                  flush=True)
+            if desired["spec"].get("volumeClaimTemplates") or live["spec"].get("volumeClaimTemplates"):
+                raise RuntimeError(f"{kind}/{name} uses persistent volume claims; recreate it manually")
+
+            metadata = desired["metadata"]
+            metadata["namespace"] = args.namespace
+            annotations = metadata.setdefault("annotations", {})
+            annotations.update({
+                "meta.helm.sh/release-name": RELEASE,
+                "meta.helm.sh/release-namespace": args.namespace,
+            })
+            path = temp / f"recreate-{name}.json"
+            path.write_text(json.dumps(desired))
+            uid = live["metadata"].get("uid")
+
+            def old_pods():
+                pods = get("pods", namespace=args.namespace)["items"]
+                return [
+                    pod["metadata"]["name"] for pod in pods
+                    if any(owner.get("uid") == uid
+                           for owner in pod["metadata"].get("ownerReferences", []))
+                ]
+
+            remaining = []
+            try:
+                deleted = run(namespace + ["delete", kind.lower(), name, "--timeout", "120s"],
+                              check=False, capture=True)
+                if deleted.returncode:
+                    current = get(kind.lower(), name, args.namespace, optional=True)
+                    if current:
+                        raise RuntimeError(
+                            f"Could not delete {kind}/{name}: "
+                            f"{(deleted.stderr or deleted.stdout).strip()}"
+                        )
+                deadline = time.monotonic() + 120
+                while True:
+                    remaining = old_pods()
+                    if not remaining or time.monotonic() >= deadline:
+                        break
+                    time.sleep(2)
+            finally:
+                current = get(kind.lower(), name, args.namespace, optional=True)
+                if current is None:
+                    restored = run(namespace + ["apply", "-f", path], check=False)
+                    if restored.returncode:
+                        recovery = Path(tempfile.gettempdir()) / f"{args.namespace}-{name}-recovery.json"
+                        recovery.write_text(path.read_text())
+                        raise RuntimeError(
+                            f"Could not recreate {kind}/{name}: "
+                            f"{(restored.stderr or restored.stdout).strip()}. "
+                            f"The manifest was saved to {recovery}"
+                        )
+            if remaining:
+                raise RuntimeError(
+                    f"Previous pods for {kind}/{name} did not terminate: {', '.join(remaining)}"
+                )
 
 
 if __name__ == "__main__":
