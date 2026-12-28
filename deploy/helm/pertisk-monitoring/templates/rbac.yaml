@@ -1,0 +1,73 @@
+{{- range $component := list "server" "agent" }}
+{{- if or (eq $component "server") $.Values.agent.enabled }}
+{{- $sa := index $.Values.serviceAccounts $component }}
+{{- $ctx := dict "root" $ "component" $component "suffix" $component }}
+{{- if $sa.create }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "pertisk.serviceAccount" $ctx }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "pertisk.labels" $ctx | nindent 4 }}
+  {{- with $sa.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: false
+{{- with $.Values.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- if and $.Values.rbac.create (index $.Values $component).kubernetes }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ printf "%s-%s-%s" $.Release.Namespace (include "pertisk.fullname" $) $component }}
+  labels:
+    {{- include "pertisk.labels" $ctx | nindent 4 }}
+rules:
+  {{- if eq $component "server" }}
+  - apiGroups: [""]
+    resources: [nodes, namespaces, pods, services, events]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  {{- else }}
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  {{- if eq (include "pertisk.agentApiLogs" $) "true" }}
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  {{- end }}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%s-%s-%s" $.Release.Namespace (include "pertisk.fullname" $) $component }}
+  labels:
+    {{- include "pertisk.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ printf "%s-%s-%s" $.Release.Namespace (include "pertisk.fullname" $) $component }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "pertisk.serviceAccount" $ctx }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}
+{{- end }}

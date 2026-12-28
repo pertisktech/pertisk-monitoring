@@ -1,0 +1,112 @@
+{{- if .Values.greptimedb.enabled }}
+{{- $ctx := dict "root" . "component" "greptimedb" "suffix" "greptimedb" }}
+{{- $toml := printf "enable_telemetry = false\n\n[http]\naddr = \"0.0.0.0:4000\"\n\n[grpc]\nbind_addr = \"127.0.0.1:4001\"\n\n[mysql]\nenable = false\n\n[postgres]\nenable = false\n\n[storage]\ndata_home = \"/greptimedb_data\"\n\n[wal]\nprovider = \"raft_engine\"\ndir = \"/greptimedb_data/wal\"\nsync_write = %v\n\n[logging]\ndir = \"\"\n" .Values.greptimedb.syncWrite }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  {{- include "pertisk.metadata" $ctx | nindent 2 }}
+data:
+  standalone.toml: {{ $toml | quote }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  {{- include "pertisk.metadata" $ctx | nindent 2 }}
+spec:
+  replicas: 1
+  serviceName: {{ include "pertisk.fullname" . }}-greptimedb-headless
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "pertisk.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pertisk.labels" $ctx | nindent 8 }}
+      annotations:
+        checksum/config: {{ $toml | sha256sum }}
+        {{- with .Values.greptimedb.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "pertisk.podCommon" . | nindent 6 }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        {{- include "pertisk.podSecurity" . | nindent 8 }}
+      containers:
+        - name: greptimedb
+          image: {{ printf "%s:%s" .Values.greptimedb.image.repository (toString .Values.greptimedb.image.tag) | quote }}
+          imagePullPolicy: {{ .Values.greptimedb.image.pullPolicy | quote }}
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              umask 077
+              printf '%s=%s\n' "$DB_USERNAME" "$DB_PASSWORD" > /tmp/greptimedb-users
+              unset DB_USERNAME DB_PASSWORD
+              umask 027
+              exec /greptime/bin/greptime standalone start \
+                --config-file /etc/greptimedb/standalone.toml \
+                --data-home /greptimedb_data \
+                --user-provider static_user_provider:file:/tmp/greptimedb-users
+          env:
+            - name: HOME
+              value: /tmp
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pertisk.secretName" . | quote }}
+                  key: greptime-username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pertisk.secretName" . | quote }}
+                  key: greptime-password
+          ports:
+            - name: http
+              containerPort: 4000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /v1/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /v1/health
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /v1/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.greptimedb.resources | nindent 12 }}
+          securityContext:
+            {{- include "pertisk.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /greptimedb_data
+            - name: config
+              mountPath: /etc/greptimedb
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "pertisk.claim" (dict "root" . "component" "greptimedb" "persistence" .Values.greptimedb.persistence) | quote }}
+        - name: config
+          configMap:
+            name: {{ include "pertisk.fullname" . }}-greptimedb
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+      {{- include "pertisk.scheduling" $ctx | nindent 6 }}
+{{- end }}

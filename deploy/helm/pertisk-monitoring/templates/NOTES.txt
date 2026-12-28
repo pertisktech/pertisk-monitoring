@@ -1,0 +1,19 @@
+Pertisk Monitoring is installed in namespace {{ .Release.Namespace }}.
+
+Internal server URL:
+  {{ include "pertisk.serverUrl" . }}
+
+Forward the dashboard over HTTPS:
+  kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "pertisk.fullname" . }} 18443:{{ .Values.service.port }}
+
+{{- if .Values.tls.useCA }}
+Export the CA certificate:
+  kubectl --namespace {{ .Release.Namespace }} get secret {{ include "pertisk.tlsSecretName" . }} -o jsonpath='{.data.ca\.crt}' | base64 --decode > pertisk-ca.crt
+{{- end }}
+
+Read the initial administrator setup token:
+  kubectl --namespace {{ .Release.Namespace }} get secret {{ include "pertisk.secretName" . }} -o jsonpath='{.data.setup-token}' | base64 --decode; echo
+
+{{- if .Values.retainData }}
+Persistent volumes and chart-generated Secrets are retained when this release is uninstalled.
+{{- end }}

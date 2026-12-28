@@ -1,0 +1,198 @@
+image:
+  repository: ghcr.io/pertisk-tech/pertisk-monitoring
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+fullnameOverride: ""
+clusterId: default
+
+# Existing Secret with ingest-token, setup-token, greptime-username, and greptime-password.
+# Leave empty to generate credentials and reuse them on upgrades.
+existingSecret: ""
+
+# Retain persistent volumes and chart-generated Secrets when uninstalling.
+retainData: true
+
+tls:
+  # Existing kubernetes.io/tls Secret. Include ca.crt for a private CA.
+  existingSecret: ""
+  # Whether agents should trust ca.crt from the TLS Secret.
+  useCA: true
+  dnsNames:
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+
+server:
+  image: {}
+  port: 8443
+  kubernetes: true
+  retention:
+    logsDays: 7
+    metricsDays: 15
+    eventsDays: 14
+  alertWebhook:
+    existingSecret: ""
+    key: webhook
+  persistence:
+    size: 5Gi
+    storageClass: ""
+    existingClaim: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  extraEnv: []
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+  startupTimeoutSeconds: 300
+
+service:
+  type: ClusterIP
+  port: 8443
+  annotations: {}
+  nodePorts:
+    tcp: null
+    udp: null
+  loadBalancerSourceRanges: []
+
+ingress:
+  enabled: false
+  className: ""
+  host: monitoring.example.com
+  annotations: {}
+  tlsSecret: ""
+
+greptimedb:
+  enabled: true
+  image:
+    repository: greptime/greptimedb
+    tag: v1.3.3
+    pullPolicy: IfNotPresent
+  # Flush each WAL write to disk before acknowledging it.
+  syncWrite: true
+  persistence:
+    size: 20Gi
+    storageClass: ""
+    existingClaim: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 2Gi
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+  external:
+    url: ""
+    # Secret containing greptime-username and greptime-password.
+    # If empty, the main credentials Secret is used unless authentication is disabled.
+    existingSecret: ""
+    authentication: true
+
+agent:
+  enabled: true
+  image: {}
+  serverUrl: ""
+  transport: auto
+  intervalSeconds: 15
+  spoolMaxBytes: 67108864
+  demo: false
+  kubernetes: true
+  scrapeTargets: []
+  # Optional new agent settings. Empty values are omitted.
+  logSource: "" # file, api, or auto
+  logRedact: ""
+  gpuUrl: ""
+  hostPaths:
+    logs: /var/log/pods
+    proc: /proc
+    sys: /sys
+    cgroup: /sys/fs/cgroup
+  persistence:
+    # hostPath preserves the spool across pod replacement; emptyDir is temporary.
+    type: hostPath
+    hostPath: ""
+    sizeLimit: 512Mi
+  # Override the default agent container security context if needed.
+  securityContext: {}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  extraEnv: []
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations:
+    - operator: Exists
+  affinity: {}
+  podAnnotations: {}
+
+rbac:
+  create: true
+serviceAccounts:
+  server:
+    create: true
+    name: ""
+    annotations: {}
+  agent:
+    create: true
+    name: ""
+    annotations: {}
+
+networkPolicy:
+  enabled: true
+  # Empty allows clients to reach the authenticated HTTPS and HTTP/3 server.
+  serverIngressFrom: []
+  # Some CNIs evaluate egress after translating the Kubernetes Service address.
+  # Adjust these rules to the actual API server addresses and ports if needed.
+  kubernetesApiEgress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+        - ipBlock:
+            cidr: ::/0
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
+  # Agents scrape annotated pods on arbitrary application ports.
+  agentScrapeEgress:
+    - ports:
+        - protocol: TCP
+  # Outbound alert notifications.
+  serverNotificationEgress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16
+        - ipBlock:
+            cidr: ::/0
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 587
+        - protocol: TCP
+          port: 465
+  # NetworkPolicy peers allowed to connect to GreptimeDB for backups.
+  greptimedbBackupFrom: []
+  externalGreptimedbEgress: []

@@ -1,0 +1,42 @@
+[package]
+name = "pertisk-server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+sysinfo.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+reqwest.workspace = true
+axum.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+bytes.workspace = true
+futures.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+flate2.workspace = true
+argon2.workspace = true
+rand.workspace = true
+subtle.workspace = true
+pertisk-common = { path = "../common" }
+pertisk-storage = { path = "../storage" }
+pertisk-kube-watcher = { path = "../kube-watcher" }
+pertisk-alerts = { path = "../alerts" }
+
+[[bin]]
+name = "pertisk-server"
+path = "src/main.rs"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

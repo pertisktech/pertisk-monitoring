@@ -38,7 +38,7 @@ flowchart LR
         api --> metadata["redb metadata"]
     end
 
-    adapter <-->|"gRPC writes and SQL/PromQL queries"| db["GreptimeDB (StatefulSet)"]
+    adapter <-->|"HTTP SQL API"| db["GreptimeDB (StatefulSet)"]
     spool -->|HTTP/3 batches, HTTPS fallback| ingest
     api -->|HTTP/3 REST and SSE| ui["React dashboard"]
     alerts --> notify["Webhook, email, Slack"]
@@ -73,11 +73,11 @@ pertisk-monitoring/
 | Async runtime and HTTP | Tokio, Axum, Tower, Quinn, h3, rustls |
 | Kubernetes client | kube-rs, k8s-openapi |
 | Serialization | Serde, serde_json |
-| Telemetry storage | GreptimeDB standalone, Rust ingester over gRPC |
+| Telemetry storage | GreptimeDB standalone, HTTP SQL API |
 | Query engine | GreptimeDB SQL and PromQL |
 | Metadata storage | redb, an embedded Rust key-value database |
 | Internal diagnostics | tracing, Prometheus-compatible metrics |
-| Frontend | Spanline template, React 19, TypeScript, Vite, TanStack Start, TanStack Router, TanStack Query |
+| Frontend | Spanline template, React 19, TypeScript, Vite, TanStack Router, TanStack Query |
 | Styling | Spanline design tokens, Tailwind CSS 4, shadcn/ui, Radix UI, Lucide |
 | Charts | Recharts, with matching custom SVG widgets for gauges and heatmaps |
 | Tests | Cargo test, Vitest, Testing Library, Playwright, kind |
@@ -123,7 +123,7 @@ Scrape Prometheus-format endpoints discovered through pod annotations. Support c
 
 Use the open-source, Apache-2.0 edition of [GreptimeDB](https://github.com/GreptimeTeam/greptimedb), a Rust observability database, to store logs, metrics, and Kubernetes events. Run it as a separate standalone service with persistent storage.
 
-The Rust server accesses GreptimeDB through a storage adapter. Use the [GreptimeDB Rust ingester](https://github.com/GreptimeTeam/greptimedb-ingester-rust) over gRPC for writes, and the PostgreSQL-compatible interface for SQL and PromQL queries. Pin a stable GreptimeDB version and verify client compatibility during the integration phase.
+The Rust server accesses GreptimeDB through a storage adapter. The initial implementation uses GreptimeDB's HTTP SQL API for writes and queries. Add the [GreptimeDB Rust ingester](https://github.com/GreptimeTeam/greptimedb-ingester-rust) over gRPC and PromQL support as a later optimization. Pin GreptimeDB to version 1.3.3.
 
 Keep users, roles, dashboards, alert rules, and application settings in redb, an embedded Rust key-value database on the server's persistent volume.
 
@@ -199,7 +199,7 @@ Use HTTP/3 over QUIC as the preferred transport for agent ingestion, heartbeats,
 - Verify TLS certificates and hostnames on every transport. Support a custom CA for private clusters. A certificate verification failure must stop the request.
 - Support streaming Server-Sent Events over HTTP/3 and the fallback transports.
 - Expose both UDP and TCP ports in Kubernetes Services, Ingress or Gateway configuration, and NetworkPolicies.
-- Keep internal GreptimeDB connections on gRPC and SQL, and keep standard Kubernetes API access over HTTPS.
+- Keep internal GreptimeDB connections on its SQL API, and keep standard Kubernetes API access over HTTPS.
 - Allow plain HTTP only on loopback for local development.
 
 ### Endpoints
@@ -256,7 +256,7 @@ Rename the product to Pertisk Monitoring in `src/config/site.ts` and update the 
 
 Remove AI-specific pages and features such as model routing, token usage, provider billing, and the demo AI assistant. The initial release opens directly to sign-in or the dashboard; the marketing landing page and public signup are outside the MVP.
 
-Retain TanStack routing and serve the frontend as static files from the Rust API server. During T02, validate a static SPA build that supports dynamic resource routes and direct page reloads. Proxy API requests to the Rust server during frontend development.
+Retain TanStack Router in a client-side Vite build and serve the frontend as static files from the Rust API server. During T02, validate a static SPA build that supports dynamic resource routes and direct page reloads. Proxy API requests to the Rust server during frontend development.
 
 ### Pages
 
@@ -304,6 +304,18 @@ Widgets include line charts, area charts, bar charts, histograms, gauges, stat c
 | 7. Release | Helm deployment, tests, backups, documentation | Release checklist passes |
 
 Build a thin end-to-end slice early: collect one CPU metric and one log stream, store both, and display them in React. Then expand each collector and page. Add authentication before exposing the service beyond local development.
+
+### Completion sequence
+
+The initial end-to-end version is running locally. Complete the first release in this order:
+
+1. Finish storage integration, database-side aggregation, PromQL queries, and storage integration tests (T04, T07–T10).
+2. Finish log rotation, Kubernetes API log collection, hardware and GPU metrics, and streaming Kubernetes watches (T11–T15).
+3. Publish the API contract and finish the dashboard, notifications, and custom dashboards (T16–T27).
+4. Add container images, Helm deployment, a local kind environment, backups, self-monitoring, and rollups (T05, T28–T30).
+5. Run end-to-end verification in a dedicated local kind cluster and prepare release documentation (T31–T32).
+
+Track the verified status of each task in [implementation.md](implementation.md) and [progress.md](progress.md).
 
 ## 9. Proposed performance targets
 

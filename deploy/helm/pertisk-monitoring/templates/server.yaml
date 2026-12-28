@@ -1,0 +1,188 @@
+{{- $ctx := dict "root" . "component" "server" "suffix" "server" }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  {{- include "pertisk.metadata" $ctx | nindent 2 }}
+spec:
+  replicas: 1
+  serviceName: {{ include "pertisk.fullname" . }}-server
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "pertisk.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pertisk.labels" $ctx | nindent 8 }}
+      {{- with .Values.server.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "pertisk.podCommon" . | nindent 6 }}
+      serviceAccountName: {{ include "pertisk.serviceAccount" $ctx }}
+      automountServiceAccountToken: {{ .Values.server.kubernetes }}
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- include "pertisk.podSecurity" . | nindent 8 }}
+      initContainers:
+        - name: wait-for-greptimedb
+          image: {{ include "pertisk.image" (dict "root" . "override" .Values.server.image) | quote }}
+          imagePullPolicy: {{ include "pertisk.pullPolicy" $ctx | quote }}
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              deadline=$(( $(date +%s) + {{ int .Values.server.startupTimeoutSeconds }} ))
+              while :; do
+                ok=false
+                if [ -n "${PERTISK_GREPTIME_USER:-}" ]; then
+                  auth=$(printf '%s:%s' "$PERTISK_GREPTIME_USER" "$PERTISK_GREPTIME_PASSWORD" | base64 | tr -d '\n')
+                  if printf 'header = "Authorization: Basic %s"\n' "$auth" |
+                    curl --config - --fail --silent --show-error --max-time 5 \
+                    --output /tmp/greptimedb-response --data-urlencode 'sql=SELECT 1' \
+                    "$PERTISK_GREPTIME_URL/v1/sql"; then
+                    ok=true
+                  fi
+                else
+                  if curl --fail --silent --show-error --max-time 5 \
+                    --output /tmp/greptimedb-response --data-urlencode 'sql=SELECT 1' \
+                    "$PERTISK_GREPTIME_URL/v1/sql"; then
+                    ok=true
+                  fi
+                fi
+                if [ "$ok" = true ]; then
+                  response=$(cat /tmp/greptimedb-response)
+                  case "$response" in
+                    *'"error"'*) ok=false ;;
+                    *'"output"'*) echo "GreptimeDB is ready"; exit 0 ;;
+                  esac
+                fi
+                if [ "$(date +%s)" -ge "$deadline" ]; then
+                  echo "Timed out waiting for GreptimeDB" >&2
+                  exit 1
+                fi
+                sleep 2
+              done
+          env:
+            {{- include "pertisk.dbEnv" . | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            {{- include "pertisk.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: server
+          image: {{ include "pertisk.image" (dict "root" . "override" .Values.server.image) | quote }}
+          imagePullPolicy: {{ include "pertisk.pullPolicy" $ctx | quote }}
+          command: ["/usr/local/bin/pertisk-server"]
+          ports:
+            - name: https
+              containerPort: {{ .Values.server.port }}
+              protocol: TCP
+            - name: http3
+              containerPort: {{ .Values.server.port }}
+              protocol: UDP
+          env:
+            - name: PERTISK_LISTEN
+              value: {{ printf "0.0.0.0:%v" .Values.server.port | quote }}
+            - name: PERTISK_TLS_CERT
+              value: /etc/pertisk/tls/tls.crt
+            - name: PERTISK_TLS_KEY
+              value: /etc/pertisk/tls/tls.key
+            - name: PERTISK_DATA_DIR
+              value: /data
+            - name: PERTISK_WEB_DIR
+              value: /app/web
+            - name: PERTISK_CLUSTER_ID
+              value: {{ .Values.clusterId | quote }}
+            - name: PERTISK_KUBERNETES
+              value: {{ .Values.server.kubernetes | toString | quote }}
+            - name: PERTISK_LOG_RETENTION_DAYS
+              value: {{ .Values.server.retention.logsDays | quote }}
+            - name: PERTISK_METRIC_RETENTION_DAYS
+              value: {{ .Values.server.retention.metricsDays | quote }}
+            - name: PERTISK_EVENT_RETENTION_DAYS
+              value: {{ .Values.server.retention.eventsDays | quote }}
+            - name: PERTISK_INGEST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pertisk.secretName" . | quote }}
+                  key: ingest-token
+            - name: PERTISK_SETUP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pertisk.secretName" . | quote }}
+                  key: setup-token
+            {{- include "pertisk.dbEnv" . | nindent 12 }}
+            {{- with .Values.server.alertWebhook.existingSecret }}
+            - name: PERTISK_ALERT_WEBHOOK
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: {{ $.Values.server.alertWebhook.key | quote }}
+            {{- end }}
+            {{- with .Values.server.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: https
+              scheme: HTTPS
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: https
+              scheme: HTTPS
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: https
+              scheme: HTTPS
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          securityContext:
+            {{- include "pertisk.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tls
+              mountPath: /etc/pertisk/tls
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "pertisk.claim" (dict "root" . "component" "server" "persistence" .Values.server.persistence) | quote }}
+        - name: tls
+          secret:
+            secretName: {{ include "pertisk.tlsSecretName" . | quote }}
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+      {{- include "pertisk.scheduling" $ctx | nindent 6 }}

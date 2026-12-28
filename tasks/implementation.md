@@ -4,12 +4,12 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
 
 ## Phase 1: Foundation
 
-- [ ] **T01 — Create the Rust workspace.** Depends on: none.
+- [x] **T01 — Create the Rust workspace.** Depends on: none.
   - Create the crates described in the plan and add shared dependency versions.
   - Add formatting, Clippy, and test commands to a Makefile.
   - Acceptance: `cargo build --workspace` and `cargo test --workspace` succeed.
 
-- [ ] **T02 — Import and adapt the Spanline React template.** Depends on: none.
+- [x] **T02 — Import and adapt the Spanline React template.** Depends on: none.
   - Check usage and redistribution terms, then copy `/Users/dotnetnat/projects/pertisk-tech/designs/spanline` into `web/`, excluding installed dependencies and build output.
   - Retain React 19, TypeScript, Vite, TanStack Router, Tailwind CSS 4, Recharts, and Spanline's shared components and styles.
   - Rebrand the application as Pertisk Monitoring and bundle Geist fonts locally.
@@ -19,7 +19,7 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Retain linting, type checking, and unit test commands, and update template tests.
   - Acceptance: the application builds, and the Spanline-based shell displays monitoring navigation in light and dark themes.
 
-- [ ] **T03 — Define shared data contracts.** Depends on: T01.
+- [x] **T03 — Define shared data contracts.** Depends on: T01.
   - Define versioned log, metric, event, resource, and batch types.
   - Include cluster IDs and pod UIDs in resource identity.
   - Acceptance: serialization tests cover every record type and reject unsupported schema versions.
@@ -29,16 +29,18 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Add CI for Rust formatting, Clippy, tests, frontend checks, and dependency audits.
   - Run storage integration tests against the pinned GreptimeDB version.
   - Acceptance: invalid configuration fails at startup with a clear error, and CI runs on every change.
+  - Progress: Configuration and CI are implemented; storage integration tests still need to be added to CI.
 
 - [ ] **T05 — Set up a local development environment.** Depends on: T01, T02.
   - Create a kind cluster setup with sample workloads that emit logs, errors, and HTTP metrics.
   - Run GreptimeDB standalone locally with persistent storage.
   - Add a development mode that generates synthetic telemetry.
   - Acceptance: documented commands start the local environment and sample workloads.
+  - Progress: Local GreptimeDB and synthetic telemetry are available; kind setup and sample workloads remain.
 
 ## Phase 2: GreptimeDB and metadata storage
 
-- [ ] **T06 — Implement the storage interface and metadata store.** Depends on: T03.
+- [x] **T06 — Implement the storage interface and metadata store.** Depends on: T03.
   - Define storage traits for writing and querying telemetry.
   - Store users, current Kubernetes resources, dashboards, and settings in redb.
   - Add versioned schema migrations.
@@ -49,6 +51,7 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Add connection pooling, authentication, health checks, timeouts, and retry handling.
   - Run a prototype that writes and reads a log, a metric, and a Kubernetes event.
   - Acceptance: the server connects to local GreptimeDB, completes the prototype round trip, and reports database outages clearly.
+  - Progress: HTTP SQL connection is implemented; gRPC and connection pooling remain.
 
 - [ ] **T08 — Create GreptimeDB tables and write telemetry.** Depends on: T07.
   - Create versioned tables for logs, metrics, and Kubernetes events, with time indexes, tags, and fields.
@@ -56,6 +59,7 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Implement batched writes and acknowledge agents only after GreptimeDB confirms every write.
   - Configure and verify write-ahead log durability.
   - Acceptance: all telemetry types persist after restart, and partial write failures return a retryable error.
+  - Progress: Tables and writes are implemented; WAL durability and PromQL-compatible metric layout need verification.
 
 - [ ] **T09 — Implement metric and log queries.** Depends on: T08.
   - Use SQL and PromQL for time-range filters, label filters, and aggregations.
@@ -63,12 +67,14 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Add full-text log search, resource indexes, and cursor pagination.
   - Build queries from validated filters and parameterized values.
   - Acceptance: query tests cover each aggregation, late records, empty results, pagination, and authorization filters.
+  - Progress: Basic queries, rates, and histogram percentiles are implemented; large queries are limited to 20,000 samples.
 
 - [ ] **T10 — Add deduplication, retention, and storage monitoring.** Depends on: T08.
   - Assign stable record IDs and configure primary keys to deduplicate retries.
   - Configure GreptimeDB TTL policies separately for logs, metrics, and events.
   - Monitor disk usage, reject writes when space is low, and report storage usage.
   - Acceptance: retried batches appear once, distinct records with identical timestamps are preserved, and expired data is removed.
+  - Progress: Deduplication, TTL, and low-disk checks are implemented on the server; database volume monitoring remains.
 
 ## Phase 3: Collection
 
@@ -78,30 +84,35 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Add a bounded disk spool, retries with exponential backoff, and heartbeats.
   - Record and expose dropped-data counts when the spool reaches its limit.
   - Acceptance: the agent resumes delivery after a server outage and stays within configured disk limits.
+  - Progress: HTTP/3, fallback, and disk spooling are implemented.
 
 - [ ] **T12 — Collect container logs.** Depends on: T11.
   - Parse CRI logs, stdout, stderr, partial lines, and JSON messages.
   - Handle rotation and truncation, and persist checkpoints after acknowledgment.
   - Add configurable redaction and a Kubernetes API fallback.
   - Acceptance: tests cover rotation, multiline logs, restarts, and malformed input.
+  - Progress: Basic CRI log collection is implemented; rotated-file draining and Kubernetes API fallback remain.
 
 - [ ] **T13 — Collect hardware and container metrics.** Depends on: T11.
   - Read Linux `/proc`, `/sys`, hwmon, and cgroup v2.
   - Collect CPU, memory, disk, network, temperature, and container metrics.
   - Add optional GPU metrics from DCGM exporter.
   - Acceptance: fixture tests verify metric calculations, and missing sensors are reported as unavailable.
+  - Progress: Basic hardware and container collection is implemented; GPU collection and detailed container mapping remain.
 
 - [ ] **T14 — Watch Kubernetes resources and events.** Depends on: T03, T06.
   - Watch cluster resources and events with kube-rs.
   - Recover from disconnected watches and retain metadata for deleted pods.
   - Share resource metadata with agents or let agents discover pods on their own node.
   - Acceptance: creating, restarting, and deleting a pod updates the stored state and events.
+  - Progress: Kubernetes resources are polled every 15 seconds; streaming watches remain.
 
 - [ ] **T15 — Scrape application performance metrics.** Depends on: T11, T14.
   - Discover annotated endpoints and parse Prometheus metrics.
   - Add scrape timeouts, response size limits, and cardinality limits.
   - Restrict scraping to discovered cluster workloads.
   - Acceptance: sample HTTP workloads produce request rate, error rate, and latency data.
+  - Progress: Annotated pod scraping is implemented; cluster verification remains.
 
 ## Phase 4: API and security
 
@@ -111,18 +122,21 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Validate batches and limit compressed and decompressed request sizes.
   - Apply backpressure when storage is overloaded.
   - Acceptance: valid batches are stored over HTTP/3 and fallback transports, invalid batches return clear errors, and overload returns retryable responses.
+  - Progress: HTTP/3 and TCP servers share the same authenticated API.
 
 - [ ] **T17 — Implement authentication and authorization.** Depends on: T06, T16.
   - Add initial administrator setup, password hashing, sessions, and CSRF protection.
   - Add Admin, Editor, and Viewer roles with cluster and namespace scopes.
   - Add revocable ingestion credentials and audit logging.
   - Acceptance: tests verify that unauthorized users cannot read, write, or stream restricted data.
+  - Progress: Authentication, roles, and scoped access are implemented.
 
 - [ ] **T18 — Build query and live-stream APIs.** Depends on: T09, T14, T17.
   - Implement resource, metric, log, and event endpoints.
   - Add Server-Sent Events for live logs with heartbeats and slow-client handling.
   - Enforce query limits and authorization on every endpoint.
   - Acceptance: integration tests cover filtering, pagination, streaming, and permission boundaries.
+  - Progress: Query and live-stream endpoints are implemented.
 
 - [ ] **T19 — Publish the API contract.** Depends on: T18.
   - Generate an OpenAPI specification and TypeScript client types.
@@ -137,30 +151,35 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Add global cluster, namespace, and time filters.
   - Store shareable filters in the URL.
   - Acceptance: users can sign in and out, and a shared URL restores the same filters.
+  - Progress: Sign-in, setup, navigation, themes, and filters are implemented.
 
 - [ ] **T21 — Build overview, node, and hardware pages.** Depends on: T13, T19, T20.
   - Adapt Spanline's overview KPI cards and health views, using Recharts with Spanline chart colors.
   - Show cluster health and node status.
   - Chart CPU, memory, disk, network, sensors, and optional GPUs.
   - Acceptance: charts display stored and live data, including empty and unsupported sensor states.
+  - Progress: Overview, node, and hardware pages are implemented.
 
 - [ ] **T22 — Build workload, pod, and event pages.** Depends on: T19, T20.
   - Reuse Spanline's filterable tables and detail drawers.
   - Show resource lists, pod details, restarts, requests, limits, and events.
   - Link each resource to its logs and metrics.
   - Acceptance: a user can move from a failing workload to the affected pod and its events.
+  - Progress: Workload, pod, and event pages are implemented.
 
 - [ ] **T23 — Build the log explorer.** Depends on: T12, T19, T20.
   - Adapt Spanline's request explorer filters, table, export controls, and detail drawer.
   - Add search, filters, log volume charts, virtualized results, and live tail.
   - Add surrounding log context, pause and resume, and export.
   - Acceptance: users can find historical logs and follow new logs, and the live view reconnects after interruption.
+  - Progress: Log search, live tail, and export are implemented; surrounding context remains.
 
 - [ ] **T24 — Build performance views and correlation.** Depends on: T15, T21, T22, T23.
   - Adapt Spanline's analytics charts and retain its theme tokens.
   - Chart request rate, errors, latency percentiles, and resource saturation.
   - Allow selection of a chart time range to open related logs and events.
   - Acceptance: a user can investigate an injected application error using metrics, logs, and events together.
+  - Progress: Performance page and chart-to-log navigation are implemented.
 
 ## Phase 6: Alerts and custom dashboards
 
@@ -169,18 +188,21 @@ See [plan.md](plan.md) for the product and architecture. Mark a task complete wh
   - Add pending, firing, and resolved states, duration requirements, and silences.
   - Persist alert state across restarts.
   - Acceptance: tests cover firing, recovery, silencing, and restart behavior.
+  - Progress: Alert rules and persistent alert states are implemented.
 
 - [ ] **T26 — Add notifications and alert UI.** Depends on: T20, T25.
   - Send webhook, email, and Slack notifications with retries.
   - Store notification secrets securely and add test-notification actions.
   - Build pages for rules, active alerts, history, and silences using Spanline's alert and admin components.
   - Acceptance: a triggered alert sends a notification and a later resolution notification.
+  - Progress: Webhook notifications and alert UI are implemented; email notifications remain.
 
 - [ ] **T27 — Build custom dashboards and saved searches.** Depends on: T24.
   - Allow users to create, edit, duplicate, and delete dashboards.
   - Support widget resizing, shared dashboards, JSON import and export, and saved log searches.
   - Use Spanline cards, dialogs, and chart styles for custom dashboard widgets.
   - Acceptance: dashboard changes persist and respect user permissions.
+  - Progress: Basic shared dashboards are implemented; resizing, import, and export remain.
 
 ## Phase 7: Deployment and release
 

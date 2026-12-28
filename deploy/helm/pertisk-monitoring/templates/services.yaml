@@ -1,0 +1,109 @@
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "pertisk.metadata" (dict "root" . "component" "server") | nindent 2 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "pertisk.selectorLabels" (dict "root" . "component" "server") | nindent 4 }}
+  {{- with .Values.service.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  ports:
+    - name: https
+      protocol: TCP
+      port: {{ .Values.service.port }}
+      targetPort: https
+      {{- if and (or (eq .Values.service.type "NodePort") (eq .Values.service.type "LoadBalancer")) .Values.service.nodePorts.tcp }}
+      nodePort: {{ .Values.service.nodePorts.tcp }}
+      {{- end }}
+    - name: http3
+      protocol: UDP
+      port: {{ .Values.service.port }}
+      targetPort: http3
+      {{- if and (or (eq .Values.service.type "NodePort") (eq .Values.service.type "LoadBalancer")) .Values.service.nodePorts.udp }}
+      nodePort: {{ .Values.service.nodePorts.udp }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "pertisk.metadata" (dict "root" . "component" "server" "suffix" "server") | nindent 2 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "pertisk.selectorLabels" (dict "root" . "component" "server") | nindent 4 }}
+  ports:
+    - name: https
+      protocol: TCP
+      port: {{ .Values.server.port }}
+      targetPort: https
+    - name: http3
+      protocol: UDP
+      port: {{ .Values.server.port }}
+      targetPort: http3
+{{- if .Values.greptimedb.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "pertisk.metadata" (dict "root" . "component" "greptimedb" "suffix" "greptimedb") | nindent 2 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "pertisk.selectorLabels" (dict "root" . "component" "greptimedb") | nindent 4 }}
+  ports:
+    - name: http
+      protocol: TCP
+      port: 4000
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "pertisk.metadata" (dict "root" . "component" "greptimedb" "suffix" "greptimedb-headless") | nindent 2 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "pertisk.selectorLabels" (dict "root" . "component" "greptimedb") | nindent 4 }}
+  ports:
+    - name: http
+      protocol: TCP
+      port: 4000
+      targetPort: http
+{{- end }}
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  {{- include "pertisk.metadata" (dict "root" . "component" "server") | nindent 2 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tlsSecret | default (include "pertisk.tlsSecretName" .) | quote }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "pertisk.fullname" . }}
+                port:
+                  name: https
+{{- end }}

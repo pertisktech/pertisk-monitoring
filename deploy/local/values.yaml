@@ -1,0 +1,42 @@
+image:
+  repository: pertisk-monitoring
+  tag: local
+  pullPolicy: IfNotPresent
+
+clusterId: local
+
+tls:
+  existingSecret: pertisk-monitoring-local-tls
+  useCA: true
+
+service:
+  type: NodePort
+  port: 8443
+  nodePorts:
+    tcp: 30443
+    udp: 30444
+
+server:
+  persistence:
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+greptimedb:
+  persistence:
+    size: 2Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1536Mi
+
+agent:
+  intervalSeconds: 5

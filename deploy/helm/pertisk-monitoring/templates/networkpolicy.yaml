@@ -1,0 +1,121 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  {{- include "pertisk.metadata" (dict "root" . "component" "server" "suffix" "server") | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "pertisk.selectorLabels" (dict "root" . "component" "server") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - {{- with $np.serverIngressFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.server.port }}
+        - protocol: UDP
+          port: {{ .Values.server.port }}
+  egress:
+    {{- include "pertisk.dnsEgress" . | nindent 4 }}
+    {{- if .Values.server.kubernetes }}
+    {{- with $np.kubernetesApiEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- end }}
+    {{- if .Values.greptimedb.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "pertisk.selectorLabels" (dict "root" . "component" "greptimedb") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 4000
+    {{- else if $np.externalGreptimedbEgress }}
+    {{- toYaml $np.externalGreptimedbEgress | nindent 4 }}
+    {{- else }}
+    {{- $url := urlParse (include "pertisk.dbUrl" .) }}
+    {{- $port := $url.port | default (ternary "443" "80" (eq $url.scheme "https")) }}
+    - ports:
+        - protocol: TCP
+          port: {{ int $port }}
+    {{- end }}
+    {{- with $np.serverNotificationEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- if .Values.greptimedb.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  {{- include "pertisk.metadata" (dict "root" . "component" "greptimedb" "suffix" "greptimedb") | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "pertisk.selectorLabels" (dict "root" . "component" "greptimedb") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "pertisk.selectorLabels" (dict "root" . "component" "server") | nindent 14 }}
+        {{- with $np.greptimedbBackupFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 4000
+  egress: []
+{{- end }}
+{{- if .Values.agent.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  {{- include "pertisk.metadata" (dict "root" . "component" "agent" "suffix" "agent") | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "pertisk.selectorLabels" (dict "root" . "component" "agent") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    {{- include "pertisk.dnsEgress" . | nindent 4 }}
+    {{- if .Values.agent.serverUrl }}
+    {{- $url := urlParse .Values.agent.serverUrl }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+        - ipBlock:
+            cidr: ::/0
+      ports:
+        - protocol: TCP
+          port: {{ int ($url.port | default "443") }}
+        - protocol: UDP
+          port: {{ int ($url.port | default "443") }}
+    {{- else }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "pertisk.selectorLabels" (dict "root" . "component" "server") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.server.port }}
+        - protocol: UDP
+          port: {{ .Values.server.port }}
+    {{- end }}
+    {{- if .Values.agent.kubernetes }}
+    {{- with $np.kubernetesApiEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- end }}
+    {{- if not .Values.agent.demo }}
+    {{- with $np.agentScrapeEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}

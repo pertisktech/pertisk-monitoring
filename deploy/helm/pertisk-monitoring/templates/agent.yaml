@@ -1,0 +1,219 @@
+{{- if .Values.agent.enabled }}
+{{- $a := .Values.agent }}
+{{- $ctx := dict "root" . "component" "agent" "suffix" "agent" }}
+{{- if not (has $a.logSource (list "" "file" "api" "auto")) }}
+{{- fail "agent.logSource must be empty, file, api, or auto" }}
+{{- end }}
+{{- if not (has $a.persistence.type (list "hostPath" "emptyDir")) }}
+{{- fail "agent.persistence.type must be hostPath or emptyDir" }}
+{{- end }}
+{{- $apiOnly := eq $a.logSource "api" }}
+{{- $uid := ternary 10001 0 $apiOnly }}
+{{- $security := dict "runAsUser" $uid "runAsGroup" $uid "runAsNonRoot" $apiOnly "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) }}
+{{- if $a.securityContext }}
+{{- $security = $a.securityContext }}
+{{- $uid = $security.runAsUser | default 0 }}
+{{- end }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  {{- include "pertisk.metadata" $ctx | nindent 2 }}
+spec:
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "pertisk.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pertisk.labels" $ctx | nindent 8 }}
+      {{- with $a.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "pertisk.podCommon" . | nindent 6 }}
+      serviceAccountName: {{ include "pertisk.serviceAccount" $ctx }}
+      automountServiceAccountToken: {{ $a.kubernetes }}
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if and (eq $a.persistence.type "hostPath") (ne (int $uid) 0) }}
+      initContainers:
+        - name: prepare-spool
+          image: {{ include "pertisk.image" (dict "root" . "override" $a.image) | quote }}
+          imagePullPolicy: {{ include "pertisk.pullPolicy" $ctx | quote }}
+          command:
+            - /bin/sh
+            - -ec
+            - chown {{ int $uid }}:10001 /data && chmod 0700 /data
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, FOWNER]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      {{- end }}
+      containers:
+        - name: agent
+          image: {{ include "pertisk.image" (dict "root" . "override" $a.image) | quote }}
+          imagePullPolicy: {{ include "pertisk.pullPolicy" $ctx | quote }}
+          command: ["/usr/local/bin/pertisk-agent"]
+          env:
+            - name: PERTISK_SERVER_URL
+              value: {{ $a.serverUrl | default (include "pertisk.serverUrl" .) | quote }}
+            - name: PERTISK_INGEST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pertisk.secretName" . | quote }}
+                  key: ingest-token
+            {{- if .Values.tls.useCA }}
+            - name: PERTISK_CA_CERT
+              value: /etc/pertisk/ca/ca.crt
+            {{- end }}
+            - name: PERTISK_TRANSPORT
+              value: {{ $a.transport | quote }}
+            - name: PERTISK_CLUSTER_ID
+              value: {{ .Values.clusterId | quote }}
+            - name: PERTISK_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: PERTISK_DATA_DIR
+              value: /data
+            - name: PERTISK_LOG_PATH
+              value: /var/log/pods
+            - name: PERTISK_PROC_PATH
+              value: /host/proc
+            - name: PERTISK_SYS_PATH
+              value: /host/sys
+            - name: PERTISK_CGROUP_PATH
+              value: /host/cgroup
+            - name: PERTISK_INTERVAL_SECONDS
+              value: {{ $a.intervalSeconds | quote }}
+            - name: PERTISK_SPOOL_MAX_BYTES
+              value: {{ $a.spoolMaxBytes | int64 | toString | quote }}
+            - name: PERTISK_KUBERNETES
+              value: {{ $a.kubernetes | toString | quote }}
+            - name: PERTISK_DEMO
+              value: {{ $a.demo | toString | quote }}
+            - name: PERTISK_SCRAPE_TARGETS
+              value: {{ toJson $a.scrapeTargets | quote }}
+            {{- with $a.logSource }}
+            - name: PERTISK_LOG_SOURCE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $a.logRedact }}
+            - name: PERTISK_LOG_REDACT
+              value: {{ if or (kindIs "slice" .) (kindIs "map" .) }}{{ toJson . | quote }}{{ else }}{{ . | toString | quote }}{{ end }}
+            {{- end }}
+            {{- with $a.gpuUrl }}
+            - name: PERTISK_GPU_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $a.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "kill -0 1"]
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "test -d /data && test -w /data && kill -0 1"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml $a.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $security | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.tls.useCA }}
+            - name: ca
+              mountPath: /etc/pertisk/ca
+              readOnly: true
+            {{- end }}
+            {{- if not $a.demo }}
+            {{- if not $apiOnly }}
+            - name: pod-logs
+              mountPath: /var/log/pods
+              readOnly: true
+            {{- end }}
+            - name: proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: sys
+              mountPath: /host/sys
+              readOnly: true
+            - name: cgroup
+              mountPath: /host/cgroup
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: data
+          {{- if eq $a.persistence.type "hostPath" }}
+          hostPath:
+            path: {{ $a.persistence.hostPath | default (printf "/var/lib/%s-%s-agent" .Release.Namespace (include "pertisk.fullname" .)) | quote }}
+            type: DirectoryOrCreate
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ $a.persistence.sizeLimit | quote }}
+          {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi
+        {{- if .Values.tls.useCA }}
+        - name: ca
+          secret:
+            secretName: {{ include "pertisk.tlsSecretName" . | quote }}
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        {{- if not $a.demo }}
+        {{- if not $apiOnly }}
+        - name: pod-logs
+          hostPath:
+            path: {{ $a.hostPaths.logs | quote }}
+            type: DirectoryOrCreate
+        {{- end }}
+        - name: proc
+          hostPath:
+            path: {{ $a.hostPaths.proc | quote }}
+            type: Directory
+        - name: sys
+          hostPath:
+            path: {{ $a.hostPaths.sys | quote }}
+            type: Directory
+        - name: cgroup
+          hostPath:
+            path: {{ $a.hostPaths.cgroup | quote }}
+            type: Directory
+        {{- end }}
+      {{- include "pertisk.scheduling" $ctx | nindent 6 }}
+{{- end }}

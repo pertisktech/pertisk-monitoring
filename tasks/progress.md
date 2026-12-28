@@ -6,19 +6,32 @@ Status: implementation in progress.
 
 | Phase | Tasks | Status |
 | --- | --- | --- |
-| 1. Foundation | T01–T05 | Not started |
-| 2. GreptimeDB and metadata storage | T06–T10 | Not started |
-| 3. Collection | T11–T15 | Not started |
-| 4. API and security | T16–T19 | Not started |
-| 5. Dashboard | T20–T24 | Not started |
-| 6. Alerts and custom dashboards | T25–T27 | Not started |
+| 1. Foundation | T01–T05 | In progress |
+| 2. GreptimeDB and metadata storage | T06–T10 | In progress |
+| 3. Collection | T11–T15 | In progress |
+| 4. API and security | T16–T19 | In progress |
+| 5. Dashboard | T20–T24 | In progress |
+| 6. Alerts and custom dashboards | T25–T27 | In progress |
 | 7. Deployment and release | T28–T32 | Not started |
+
+## Current implementation
+
+The initial end-to-end flow runs locally: the agent sends telemetry over HTTP/3, the server stores it in GreptimeDB, and the React dashboard displays it after sign-in.
+
+Verified HTTP/3 delivery, HTTP/2 fallback, rejection of untrusted certificates, Rust tests, and frontend builds. Kubernetes collection has not yet been verified in a running cluster.
+
+## Current work
+
+- Collection, backend, and Helm deployment work is in progress.
+- The dashboard now includes log volume, surrounding log context, resource details with related events, dashboard duplication and JSON import/export, alert editing, and configurable refresh intervals.
+- A dedicated local kind cluster, `pertisk-monitoring`, is ready for deployment testing. Its kubeconfig is `.data/kind-kubeconfig`.
+- `scripts/load-test.py` measures ingestion throughput.
 
 ## Next steps
 
-1. Review the proposed architecture and defaults in [plan.md](plan.md).
-2. Start T01 and T02 from [implementation.md](implementation.md).
-3. Define shared contracts in T03 and build the early integration checkpoint.
+1. Verify collection in a Kubernetes cluster.
+2. Complete remaining collection, query, and authentication requirements in [implementation.md](implementation.md).
+3. Add container images, Helm deployment, and backups.
 
 ## Confirmed decisions
 

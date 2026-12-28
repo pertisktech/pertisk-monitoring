@@ -1,0 +1,12 @@
+services:
+  greptimedb:
+    image: greptime/greptimedb:v1.3.3
+    command: ["standalone", "start", "--http-addr", "0.0.0.0:4000"]
+    ports:
+      - "127.0.0.1:14000:4000"
+    volumes:
+      - greptimedb-data:/greptimedb_data
+    restart: unless-stopped
+
+volumes:
+  greptimedb-data:
