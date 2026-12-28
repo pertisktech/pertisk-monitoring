@@ -40,6 +40,9 @@ Status: all planned features are implemented. Final release verification remains
 
 - The Helm chart now runs a disk monitor beside GreptimeDB, so the server can stop ingestion when the separate database volume is low on space. `scripts/test-disk.py` filled disposable server and database tmpfs filesystems below the threshold and then completely. The server rejected ingestion with HTTP 503, existing logs remained readable, and ingestion recovered after freeing space. The local kind deployment displayed both volumes in the browser on desktop and mobile. Rust workspace tests and Clippy passed.
 
+- `scripts/test-endurance.py` passed a local 15-minute endurance test using release binaries on macOS, with GreptimeDB limited to 1 CPU and 2 GiB and synchronous WAL writes enabled. It stored 1,804,495 records at 2,004.9 records per second: 599,500 logs, 1,199,000 metrics, and 5,995 events. Ingestion during the load phases required no retries. All 2,110 concurrent queries outside planned crashes succeeded; p95 latency was 216.2 ms for logs, 406.6 ms for metrics, and 44.1 ms for events. The live stream received 601,600 logs without lag. Both the HTTP/3 and HTTPS agents delivered all 952 generated log messages each, without duplicates or dropped records.
+- The endurance test forcibly stopped the server, then the database, and finally both. Recovery and verification took 3.55, 3.45, and 29.36 seconds respectively. Every acknowledged batch remained without duplicates, including after replaying batches, and the administrator session and saved dashboard persisted. Metric rollups accounted for all 1,199,000 metrics. Sampled peak memory was 68.8 MiB for the server, 656.1 MiB for GreptimeDB, and 27.9 MiB for either agent. GreptimeDB memory generally increased as data accumulated.
+
 ## Lab cluster deployment
 
 - The `pertisk-monitoring` release runs in namespace `pertisk-monitoring` on `lab-ha-13900hx`, using `deploy/lab-ha-13900hx-values.yaml`. The server, GreptimeDB, and agents on all six nodes are ready.
@@ -57,7 +60,7 @@ Status: all planned features are implemented. Final release verification remains
 
 ## Remaining release checks
 
-1. Run longer endurance tests and, if needed, repeat disk exhaustion testing on a physical disk. Bounded filesystem tests passed.
+1. If needed, run an endurance test lasting several hours or at the maximum target ingestion rate, and repeat disk exhaustion testing on a physical disk. The 15-minute endurance test at 2,000 records per second and the bounded filesystem tests passed.
 2. Create the initial administrator on the lab dashboard and verify authenticated dashboard views through the ingress.
 3. Publish a version tag to run the multi-architecture release workflow.
 4. Deploy database disk monitoring to the lab cluster and publish an updated Helm chart.
