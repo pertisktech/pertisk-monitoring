@@ -135,6 +135,8 @@ To run an isolated endurance test on macOS or Linux with Docker, build the relea
 ```sh
 cargo build --release --locked -p pertisk-server -p pertisk-agent
 python3 scripts/test-endurance.py --duration 900 --rate 2000
+python3 scripts/test-endurance.py --duration 900 --rate 30000 --batch-size 3000 \
+  --concurrency 8 --database-cpus 2 --database-memory-mb 4096 --max-server-memory-mb 2048
 ```
 
 The test starts local server and agent processes and a disposable GreptimeDB container with persistent storage and synchronous WAL writes. It sends logs, metrics, and events while querying the API and reading live logs. One agent uses HTTP/3 and another uses HTTPS fallback. After each of three load phases, the test forcibly stops the server, the database, and finally both, then verifies stored telemetry, the administrator session, dashboard metadata, and agent recovery. Resource samples, process logs, and a JSON report are saved in `.data/endurance/`. The test removes its containers, volume, and processes when it finishes.

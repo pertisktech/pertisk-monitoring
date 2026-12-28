@@ -12,7 +12,7 @@ Status: all planned features are implemented. Final release verification remains
 | 4. API and security | T16–T19 | Complete |
 | 5. Dashboard | T20–T24 | Complete |
 | 6. Alerts and custom dashboards | T25–T27 | Complete |
-| 7. Deployment and release | T28–T32 | Implemented; T31 and T32 await final release verification |
+| 7. Deployment and release | T28–T32 | Implemented; T32 awaits final release verification |
 
 ## Verification
 
@@ -47,6 +47,9 @@ Status: all planned features are implemented. Final release verification remains
 
 - Firefox and WebKit each passed 40 page checks on the local kind cluster across all ten dashboard pages, desktop and mobile viewports, and dark and light themes. Log searches, empty search results, and theme persistence passed. WebKit ran on macOS. Firefox failed to launch on macOS because of a local browser startup problem, so the Firefox tests ran in the Playwright 1.58.2 Linux container.
 
+- A 15-minute local endurance test at the maximum target ingestion rate stored 27,075,022 records at 30,068.7 records per second: 9,022,000 logs, 18,044,000 metrics, and 9,022 events. GreptimeDB was limited to 2 CPUs and 4 GiB. Ingestion during load required no retries, and all 1,251 concurrent queries outside planned crashes succeeded. Query p95 latency was 968.7 ms for logs, 1,845.9 ms for metrics, and 39.3 ms for events. Peak memory was 292.4 MiB for the server and 2,603.0 MiB for GreptimeDB. The server, database, and combined crashes recovered in 7.68, 10.09, and 45.80 seconds, retaining all acknowledged records without duplicates. Rollups accounted for all 18,044,000 metrics. The live-stream client received 8,927,707 logs and reported 98,265 lagged logs; those logs remained stored and available through historical queries.
+- `scripts/test-disk.py --filesystem ext4` passed with the published 0.1.2 image using bounded ext4 filesystems stored in disk image files. Filling either the server or database filesystem caused ingestion to return HTTP 503, existing logs remained readable, and ingestion recovered after freeing space. Data and the administrator session survived forced restarts. The default tmpfs disk test also passed.
+
 ## Lab cluster deployment
 
 - The `pertisk-monitoring` release runs in namespace `pertisk-monitoring` on `lab-ha-13900hx`, using `deploy/lab-ha-13900hx-values.yaml`. The server, GreptimeDB, and agents on all six nodes are ready.
@@ -72,9 +75,8 @@ Status: all planned features are implemented. Final release verification remains
 
 ## Remaining release checks
 
-1. If needed, run an endurance test lasting several hours or at the maximum target ingestion rate, and repeat disk exhaustion testing on a physical disk. The 15-minute endurance test at 2,000 records per second and the bounded filesystem tests passed.
-2. Create the initial administrator on the lab dashboard and verify authenticated dashboard views through the ingress.
-3. Optionally upgrade the lab cluster from 0.1.0 to the published 0.1.2 release.
+1. Create the initial administrator on the lab dashboard and verify authenticated dashboard views through the ingress.
+2. Align the image on `lab-ha-13900hx` with its installed chart: Helm chart 0.1.2 is installed, but its saved values still select image 0.1.0.
 
 ## Confirmed decisions
 

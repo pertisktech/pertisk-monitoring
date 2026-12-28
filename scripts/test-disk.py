@@ -41,11 +41,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="pertisk-monitoring:local")
     parser.add_argument("--greptime-image", default="greptime/greptimedb:v1.3.3")
+    parser.add_argument("--filesystem", choices=["tmpfs", "ext4"], default="tmpfs",
+                        help="Use tmpfs or bounded ext4 filesystems backed by disk image files")
     args = parser.parse_args()
 
     prefix = "pertisk-disk-" + uuid.uuid4().hex[:8]
     db, monitor, server = prefix + "-db", prefix + "-monitor", prefix + "-server"
     volume = prefix + "-data"
+    holder = prefix + "-disks"
     password = secrets.token_hex(24)
     ingest_token = secrets.token_hex(24)
     setup_token = secrets.token_hex(24)
@@ -154,10 +157,11 @@ def main():
             return value
 
         def fill(container, directory, remaining_mb=0):
-            # These paths are dedicated tmpfs mounts created only by this test.
+            # These paths are dedicated mounts created only by this test.
             script = f"""
 set -eu
 mountpoint -q {directory}
+test "$(df -PT {directory} | awk 'NR==2 {{print $2}}')" = "{args.filesystem}"
 avail=$(df -Pk {directory} | awk 'NR==2 {{print $4}}')
 target={remaining_mb * 1024}
 if [ "$avail" -gt "$target" ]; then
@@ -189,13 +193,56 @@ dd if=/dev/zero of={directory}/pertisk-test-fill-rest bs=4096 2>/dev/null && exi
 
         try:
             docker("network", "create", prefix)
-            docker(
-                "volume", "create", "--driver", "local", "--opt", "type=tmpfs",
-                "--opt", "device=tmpfs", "--opt", "o=size=256m,mode=0755", volume,
-            )
+            if args.filesystem == "ext4":
+                docker("volume", "create", volume)
+                mountpoint = docker(
+                    "volume", "inspect", "-f", "{{.Mountpoint}}", volume
+                ).stdout.strip()
+                docker(
+                    "run", "-d", "--name", holder, "--privileged",
+                    "--mount", f"type=bind,source={mountpoint},target=/base,bind-propagation=rshared",
+                    "--entrypoint", "/bin/sh", args.greptime_image,
+                    "-c", "trap 'exit 0' TERM INT; sleep 3600 & wait",
+                )
+                docker("exec", holder, "/bin/sh", "-c", """
+set -eu
+for name in database server; do
+  size=256
+  if [ "$name" = server ]; then size=128; fi
+  truncate -s "${size}M" "/base/$name.img"
+  mkfs.ext4 -q -F -m 0 "/base/$name.img"
+  mkdir -p "/base/$name"
+  mount -o loop "/base/$name.img" "/base/$name"
+  rm -rf "/base/$name/lost+found"
+  df -PT "/base/$name"
+done
+chmod 0755 /base/database
+chown 10001:10001 /base/server
+chmod 0750 /base/server
+""")
+                db_mount = [
+                    "--mount", f"type=bind,source={mountpoint}/database,target=/greptimedb_data",
+                ]
+                monitor_mount = [
+                    "--mount",
+                    f"type=bind,source={mountpoint}/database,target=/greptimedb_data,readonly",
+                ]
+                server_mount = [
+                    "--mount", f"type=bind,source={mountpoint}/server,target=/data",
+                ]
+            else:
+                docker(
+                    "volume", "create", "--driver", "local", "--opt", "type=tmpfs",
+                    "--opt", "device=tmpfs", "--opt", "o=size=256m,mode=0755", volume,
+                )
+                db_mount = ["-v", f"{volume}:/greptimedb_data"]
+                monitor_mount = ["-v", f"{volume}:/greptimedb_data:ro"]
+                server_mount = [
+                    "--tmpfs", "/data:rw,size=128m,uid=10001,gid=10001,mode=0750",
+                ]
             docker(
                 "run", "-d", "--name", db, "--network", prefix,
-                "-v", f"{volume}:/greptimedb_data",
+                *db_mount,
                 "-p", "127.0.0.1::4000", "-p", "127.0.0.1::4010",
                 args.greptime_image, "standalone", "start",
                 "--http-addr", "0.0.0.0:4000", "--data-home", "/greptimedb_data",
@@ -205,7 +252,7 @@ dd if=/dev/zero of={directory}/pertisk-test-fill-rest bs=4096 2>/dev/null && exi
             wait("GreptimeDB", lambda: request(db_base + "/v1/health")[0] == 200)
             docker(
                 "run", "-d", "--name", monitor, "--network", f"container:{db}",
-                "-v", f"{volume}:/greptimedb_data:ro", "--read-only",
+                *monitor_mount, "--read-only",
                 "-e", f"PERTISK_GREPTIME_PASSWORD={password}",
                 "--entrypoint", "/usr/local/bin/pertisk-server",
                 args.image, "disk-monitor", "/greptimedb_data",
@@ -218,7 +265,7 @@ dd if=/dev/zero of={directory}/pertisk-test-fill-rest bs=4096 2>/dev/null && exi
 
             docker(
                 "run", "-d", "--name", server, "--network", prefix,
-                "--tmpfs", "/data:rw,size=128m,uid=10001,gid=10001,mode=0750",
+                *server_mount,
                 "-p", "127.0.0.1::8443",
                 "-v", f"{cert}:/tls/tls.crt:ro", "-v", f"{key}:/tls/tls.key:ro",
                 "-e", "PERTISK_TLS_CERT=/tls/tls.crt",
@@ -273,14 +320,42 @@ dd if=/dev/zero of={directory}/pertisk-test-fill-rest bs=4096 2>/dev/null && exi
                 assert stored() == expected
                 print(f"{label}: ingestion recovered after freeing space", flush=True)
 
+            if args.filesystem == "ext4":
+                docker("kill", server, db)
+                docker("start", db)
+                docker("restart", monitor)
+                db_base = f"http://127.0.0.1:{port(db, 4000)}"
+                wait("GreptimeDB after restart", lambda: request(db_base + "/v1/health")[0] == 200)
+                docker("start", server)
+                base = f"https://localhost:{port(server, 8443)}"
+                wait("server after restart", lambda: request(base + "/health/live")[0] == 200)
+                wait("healthy disk status after restart", ready_disk)
+                assert stored() == expected, "stored logs changed after restart"
+                status, value = api("/api/v1/auth/me")
+                assert status == 200, (status, value)
+                accepted()
+                assert stored() == expected
+                print("Disk-backed data and administrator session survived forced restarts.", flush=True)
+
             print(f"Disk test passed; {len(expected)} acknowledged batches retained.", flush=True)
         except BaseException:
-            for container in (server, monitor, db):
+            for container in (server, monitor, db, holder):
                 result = docker("logs", "--tail", "30", container, check=False)
-                print(f"--- {container} ---\n{result.stdout}{result.stderr}", flush=True)
+                if result.stdout or result.stderr:
+                    print(f"--- {container} ---\n{result.stdout}{result.stderr}", flush=True)
             raise
         finally:
             docker("rm", "-f", server, monitor, db, check=False)
+            if args.filesystem == "ext4":
+                for name in ("server", "database"):
+                    mounted = docker(
+                        "exec", holder, "mountpoint", "-q", f"/base/{name}", check=False
+                    )
+                    if mounted.returncode == 0:
+                        result = docker("exec", holder, "umount", f"/base/{name}", check=False)
+                        if result.returncode:
+                            print(f"Could not unmount {name}: {result.stderr}", flush=True)
+                docker("rm", "-f", holder, check=False)
             docker("network", "rm", prefix, check=False)
             docker("volume", "rm", "-f", volume, check=False)
 

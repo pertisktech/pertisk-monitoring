@@ -33,7 +33,10 @@ Test disk protection with disposable Docker containers and bounded filesystems:
 
 ```sh
 python3 scripts/test-disk.py --image pertisk-monitoring:local
+python3 scripts/test-disk.py --image pertisk-monitoring:local --filesystem ext4
 ```
+
+The default test uses tmpfs. The `ext4` test creates bounded filesystems in disk image files and checks that data and the administrator session survive forced restarts. It requires a local Linux Docker engine that supports privileged containers and loop mounts.
 
 `/metrics` accepts `PERTISK_METRICS_TOKEN` as a bearer token or an administrator session.
 

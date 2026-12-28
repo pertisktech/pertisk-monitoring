@@ -210,7 +210,7 @@ class Endurance:
         while self.server_port == self.db_port:
             self.server_port = free_port()
 
-        memory = 2048
+        memory = a.database_memory_mb
         config = f"""enable_telemetry = false
 [http]
 addr = "0.0.0.0:4000"
@@ -250,7 +250,7 @@ scan_memory_limit = "40%"
         docker("volume", "create", self.volume)
         docker(
             "run", "-d", "--name", self.db,
-            "--cpus", "1", "--memory", f"{memory}m",
+            "--cpus", str(a.database_cpus), "--memory", f"{memory}m",
             "-p", f"127.0.0.1:{self.db_port}:4000",
             "-v", f"{self.volume}:/greptimedb_data",
             "-v", f"{config_path}:/etc/pertisk/standalone.toml:ro",
@@ -436,7 +436,7 @@ scan_memory_limit = "40%"
             "pod_uid": f"worker-{pod}",
         }
         logs, metrics = [], []
-        for i in range(BATCH_SIZE):
+        for i in range(self.args.batch_size):
             record_id = f"batch-{index}-{i}"
             if i % 3 == 0:
                 logs.append({
@@ -690,7 +690,7 @@ scan_memory_limit = "40%"
 
         limits = {
             "server": self.args.max_server_memory_mb,
-            "database": 2048,
+            "database": self.args.database_memory_mb,
             "agent-h3": self.args.max_agent_memory_mb,
             "agent-tcp": self.args.max_agent_memory_mb,
         }
@@ -742,7 +742,7 @@ scan_memory_limit = "40%"
             elapsed = time.monotonic() - started
             while (
                 len(pending) < self.args.concurrency
-                and elapsed >= sent * (BATCH_SIZE + 1) / self.args.rate
+                and elapsed >= sent * (self.args.batch_size + 1) / self.args.rate
             ):
                 batch = self.make_batch()
                 pending[pool.submit(self.deliver, batch)] = batch
@@ -768,8 +768,8 @@ scan_memory_limit = "40%"
             uncertain = set(self.uncertain)
         result = {}
         for name, table, column, expected in (
-            ("logs", "pertisk_logs", "body", 100),
-            ("metrics", "pertisk_metrics", "metric_value", 200),
+            ("logs", "pertisk_logs", "body", self.args.batch_size // 3),
+            ("metrics", "pertisk_metrics", "metric_value", self.args.batch_size * 2 // 3),
             ("events", "pertisk_events", "body", 1),
         ):
             rows = self.sql(
@@ -980,6 +980,12 @@ scan_memory_limit = "40%"
             "active_load_seconds": round(self.active_seconds, 2),
             "total_seconds": round(time.monotonic() - self.started, 2),
             "target_records_per_second": self.args.rate,
+            "batch_size": self.args.batch_size,
+            "concurrency": self.args.concurrency,
+            "database_limits": {
+                "cpus": self.args.database_cpus,
+                "memory_mib": self.args.database_memory_mb,
+            },
             "records_per_second": round(throughput, 1),
             "acknowledged_batches": len(self.acknowledged),
             "stored": counts,
@@ -1033,6 +1039,10 @@ def main():
                         help="Total seconds of active load, divided into three phases")
     parser.add_argument("--rate", type=float, default=1000, help="Target direct ingestion records per second")
     parser.add_argument("--concurrency", type=int, default=4)
+    parser.add_argument("--batch-size", type=int, default=BATCH_SIZE,
+                        help="Log and metric records per batch; must be divisible by 3")
+    parser.add_argument("--database-cpus", type=float, default=1)
+    parser.add_argument("--database-memory-mb", type=int, default=2048)
     parser.add_argument("--sample-interval", type=float, default=30)
     parser.add_argument("--outage-seconds", type=float, default=5)
     parser.add_argument("--max-server-memory-mb", type=float, default=1024)
@@ -1041,12 +1051,15 @@ def main():
     parser.add_argument("--output", default=None, help="Directory for reports and process logs")
     args = parser.parse_args()
     for name in ("duration", "rate", "sample_interval", "outage_seconds",
-                 "max_server_memory_mb", "max_agent_memory_mb", "max_query_p95_ms"):
+                 "max_server_memory_mb", "max_agent_memory_mb", "max_query_p95_ms",
+                 "database_cpus", "database_memory_mb"):
         value = getattr(args, name)
         if not math.isfinite(value) or value <= 0:
             parser.error(f"--{name.replace('_', '-')} must be positive")
     if not 1 <= args.concurrency <= 16:
         parser.error("--concurrency must be between 1 and 16")
+    if not 3 <= args.batch_size <= 4998 or args.batch_size % 3:
+        parser.error("--batch-size must be divisible by 3 and between 3 and 4998")
     if platform.system() not in ("Darwin", "Linux"):
         parser.error("this test requires macOS or Linux")
     for binary in ("pertisk-server", "pertisk-agent"):
