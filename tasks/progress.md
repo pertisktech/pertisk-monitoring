@@ -38,6 +38,8 @@ Status: all planned features are implemented. Final release verification remains
 
 - Automatic metric queries now use rollups for ranges of at least 15 minutes when the total volume exceeds 100,000 samples. This also helps sparse metrics, because raw queries scan every metric in the time range. On the local kind cluster with default resources, one-hour load-test queries for average, sum, and rate completed in 39–84 ms, compared with 2.7, 3.8, and 13.0 seconds previously using raw data. Five concurrent dashboard metric queries completed in 0.7–1.4 seconds. Chromium loaded the hardware page with seven charts and the performance page with four charts without API errors; the full browser check took 17 seconds, compared with 96 seconds when only dense metrics used rollups. Of 48 metric and performance requests during that check, median latency was 693 ms and p95 was 2,583 ms. All four storage integration tests and Clippy passed.
 
+- The Helm chart now runs a disk monitor beside GreptimeDB, so the server can stop ingestion when the separate database volume is low on space. `scripts/test-disk.py` filled disposable server and database tmpfs filesystems below the threshold and then completely. The server rejected ingestion with HTTP 503, existing logs remained readable, and ingestion recovered after freeing space. The local kind deployment displayed both volumes in the browser on desktop and mobile. Rust workspace tests and Clippy passed.
+
 ## Lab cluster deployment
 
 - The `pertisk-monitoring` release runs in namespace `pertisk-monitoring` on `lab-ha-13900hx`, using `deploy/lab-ha-13900hx-values.yaml`. The server, GreptimeDB, and agents on all six nodes are ready.
@@ -52,9 +54,10 @@ Status: all planned features are implemented. Final release verification remains
 
 ## Remaining release checks
 
-1. Run longer endurance and physical disk exhaustion tests.
+1. Run longer endurance tests and, if needed, repeat disk exhaustion testing on a physical disk. Bounded filesystem tests passed.
 2. Create the initial administrator on the lab dashboard and verify authenticated dashboard views through the ingress.
 3. Publish a version tag to run the multi-architecture release workflow.
+4. Deploy database disk monitoring to the lab cluster and publish an updated Helm chart.
 
 ## Confirmed decisions
 

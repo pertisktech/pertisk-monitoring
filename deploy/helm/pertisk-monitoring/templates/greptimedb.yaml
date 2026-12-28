@@ -25,6 +25,7 @@ spec:
       labels:
         {{- include "pertisk.labels" $ctx | nindent 8 }}
       annotations:
+        kubectl.kubernetes.io/default-container: greptimedb
         checksum/config: {{ $toml | sha256sum }}
         pertisk.io/auto-memory-limits: {{ if .Values.greptimedb.autoMemoryLimits }}v2{{ else }}disabled{{ end }}
         {{- with .Values.greptimedb.podAnnotations }}
@@ -149,6 +150,30 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+        {{- if include "pertisk.diskMonitor" . | eq "true" }}
+        - name: disk-monitor
+          image: {{ include "pertisk.image" (dict "root" . "override" .Values.server.image) | quote }}
+          imagePullPolicy: {{ include "pertisk.pullPolicy" (dict "root" . "component" "server") | quote }}
+          command: ["/usr/local/bin/pertisk-server", "disk-monitor", "/greptimedb_data"]
+          env:
+            - name: PERTISK_GREPTIME_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pertisk.secretName" . | quote }}
+                  key: greptime-password
+          ports:
+            - name: disk-monitor
+              containerPort: 4010
+              protocol: TCP
+          resources:
+            {{- toYaml .Values.greptimedb.diskMonitor.resources | nindent 12 }}
+          securityContext:
+            {{- include "pertisk.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /greptimedb_data
+              readOnly: true
+        {{- end }}
       volumes:
         - name: data
           {{ include "pertisk.dataVolume" (dict "root" . "component" "greptimedb") | trim | nindent 10 }}

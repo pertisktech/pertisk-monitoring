@@ -13,6 +13,7 @@
 | `PERTISK_GREPTIME_RETRIES` | `3` | Database request retries, from 0 to 10 |
 | `PERTISK_GREPTIME_TIMEOUT_SECONDS` | `20` | Database request timeout |
 | `PERTISK_GREPTIME_DATA_DIR` | None | Existing local path to the GreptimeDB data directory, for monitoring its free disk space |
+| `PERTISK_GREPTIME_DISK_URL` | None | URL of a remote disk monitor, such as `http://database:4010/disk`; requires the GreptimeDB password shared with that monitor |
 | `PERTISK_MIN_FREE_DISK_MB` | `256` | Free space below which the server rejects new ingestion |
 | `PERTISK_BACKUP_DIR` | `<PERTISK_DATA_DIR>/backups` | Backup directory |
 | `PERTISK_BACKUP_TIMEOUT_SECONDS` | `30` | Time allowed to pause storage operations before starting a backup |
@@ -25,6 +26,14 @@ Automatic metric queries use one-minute rollups for ranges longer than six hours
 A scheduled Rust job creates rollups. This keeps rollup creation under the same coordination used for backups and lets the job process late data. GreptimeDB Flow can compute incremental aggregates inside the database, but it would require separate coordination with backup and restore.
 
 The dashboard reports server disk usage and GreptimeDB table storage. In Kubernetes, the server and GreptimeDB use separate volumes that may be attached to different nodes. The server therefore reads database storage statistics through SQL rather than mounting the database volume.
+
+The Helm chart runs an authenticated disk monitor alongside the bundled GreptimeDB container. It mounts the database volume read-only and reports free space to the server every two seconds. The server rejects ingestion with HTTP 503 when either volume has less than `PERTISK_MIN_FREE_DISK_MB` free, and resumes when space is freed. If the remote disk monitor remains unavailable for 15 seconds, the server also rejects ingestion. Set `greptimedb.diskMonitor.enabled: false` to disable this sidecar.
+
+Test disk protection with disposable Docker containers and bounded filesystems:
+
+```sh
+python3 scripts/test-disk.py --image pertisk-monitoring:local
+```
 
 `/metrics` accepts `PERTISK_METRICS_TOKEN` as a bearer token or an administrator session.
 

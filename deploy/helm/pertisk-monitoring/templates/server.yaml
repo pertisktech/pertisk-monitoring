@@ -152,6 +152,10 @@ spec:
                   name: {{ include "pertisk.secretName" . | quote }}
                   key: setup-token
             {{- include "pertisk.dbEnv" . | nindent 12 }}
+            {{- if include "pertisk.diskMonitor" . | eq "true" }}
+            - name: PERTISK_GREPTIME_DISK_URL
+              value: {{ printf "http://%s-greptimedb.%s.svc:4010/disk" (include "pertisk.fullname" .) .Release.Namespace | quote }}
+            {{- end }}
             {{- with .Values.server.alertWebhook.existingSecret }}
             - name: PERTISK_ALERT_WEBHOOK
               valueFrom:

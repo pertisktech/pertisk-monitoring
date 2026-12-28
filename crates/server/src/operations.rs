@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 pub struct Extensions {
     pub greptime_data_dir: Option<PathBuf>,
+    pub remote_disk: Option<Arc<crate::disk_monitor::RemoteDisk>>,
     pub backup_dir: PathBuf,
     pub min_free_bytes: u64,
     pub backup_timeout: Duration,
@@ -41,6 +42,7 @@ impl Extensions {
     pub fn new(data_dir: &FsPath) -> Self {
         Self {
             greptime_data_dir: None,
+            remote_disk: None,
             backup_dir: data_dir.join("backups"),
             min_free_bytes: 256 * 1024 * 1024,
             backup_timeout: Duration::from_secs(30),
@@ -168,8 +170,7 @@ pub fn check_disk(app: &App) -> ApiResult<()> {
             "server disk space is low",
         ));
     }
-    if let Some(path) = &app.ext.greptime_data_dir {
-        let db = volume(path, app.ext.min_free_bytes);
+    if let Some(db) = database_volume(app) {
         if !db.available {
             return Err(ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -186,6 +187,14 @@ pub fn check_disk(app: &App) -> ApiResult<()> {
         }
     }
     Ok(())
+}
+
+fn database_volume(app: &App) -> Option<Volume> {
+    if let Some(path) = &app.ext.greptime_data_dir {
+        Some(volume(path, app.ext.min_free_bytes))
+    } else {
+        app.ext.remote_disk.as_ref().map(|m| m.volume())
+    }
 }
 
 fn directory_size(path: &FsPath) -> u64 {
@@ -359,11 +368,7 @@ async fn log_context(
 
 async fn storage_snapshot(app: &App, detailed: bool) -> Value {
     let server = volume(&app.data_dir, app.ext.min_free_bytes);
-    let database_volume = app
-        .ext
-        .greptime_data_dir
-        .as_ref()
-        .map(|p| volume(p, app.ext.min_free_bytes));
+    let database_volume = database_volume(app);
     let database = match app.storage.greptime() {
         Some(db) => match db.usage().await {
             Ok(v) => v,

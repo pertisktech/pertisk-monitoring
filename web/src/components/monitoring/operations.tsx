@@ -215,7 +215,7 @@ export function SystemOperations() {
             />
             {storage.data && !storage.data.database_volume && (
               <div className="mon-padding mon-muted">
-                Set PERTISK_GREPTIME_DATA_DIR to monitor the database volume.
+                Set PERTISK_GREPTIME_DATA_DIR or PERTISK_GREPTIME_DISK_URL to monitor the database volume.
               </div>
             )}
             <Table

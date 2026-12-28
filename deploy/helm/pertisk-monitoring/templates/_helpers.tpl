@@ -77,6 +77,11 @@ default
 {{ printf "https://%s.%s.svc:%v" (include "pertisk.fullname" .) .Release.Namespace .Values.service.port }}
 {{- end -}}
 
+{{- define "pertisk.diskMonitor" -}}
+{{- $monitor := get .Values.greptimedb "diskMonitor" | default dict -}}
+{{- if and .Values.greptimedb.enabled (get $monitor "enabled") -}}true{{- else -}}false{{- end -}}
+{{- end -}}
+
 {{- define "pertisk.dbUrl" -}}
 {{- if .Values.greptimedb.enabled -}}
 {{ printf "http://%s-greptimedb.%s.svc:4000" (include "pertisk.fullname" .) .Release.Namespace }}

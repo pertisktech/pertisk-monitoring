@@ -109,6 +109,16 @@ greptimedb:
   syncWrite: true
   # Temporary storage used by database queries and compaction.
   tmpSizeLimit: 2Gi
+  # Report database volume space to the server, which stops ingestion when space is low.
+  diskMonitor:
+    enabled: true
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        cpu: 100m
+        memory: 64Mi
   persistence:
     # pvc, hostPath, or nfs. hostPath and nfs data remain after uninstalling.
     type: pvc

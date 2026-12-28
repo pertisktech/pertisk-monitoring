@@ -17,6 +17,8 @@
 
 ### Deployment
 
+- Monitor the bundled GreptimeDB volume in Kubernetes and stop ingestion when its free space is low.
+
 - Support for `pertisk-proxy` ingress and configurable DNS, database probes, and Service IP families.
 - Optional direct host path and NFS storage for the server and GreptimeDB.
 - Container discovery for pertisk-kos cgroups and discovery of namespaces without UIDs.

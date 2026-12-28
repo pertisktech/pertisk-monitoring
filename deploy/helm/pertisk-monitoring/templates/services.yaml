@@ -77,6 +77,12 @@ spec:
       protocol: TCP
       port: 4000
       targetPort: http
+    {{- if include "pertisk.diskMonitor" . | eq "true" }}
+    - name: disk-monitor
+      protocol: TCP
+      port: 4010
+      targetPort: disk-monitor
+    {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -96,6 +102,12 @@ spec:
       protocol: TCP
       port: 4000
       targetPort: http
+    {{- if include "pertisk.diskMonitor" . | eq "true" }}
+    - name: disk-monitor
+      protocol: TCP
+      port: 4010
+      targetPort: disk-monitor
+    {{- end }}
 {{- end }}
 {{- if eq (include "pertisk.ingressHTTP" .) "true" }}
 ---

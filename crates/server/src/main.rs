@@ -2,6 +2,7 @@
 mod api_tests;
 mod auth;
 mod dashboards;
+mod disk_monitor;
 mod openapi;
 mod operations;
 mod queries;
@@ -757,8 +758,12 @@ async fn main() -> Result<()> {
         println!("{}", openapi::render());
         return Ok(());
     }
+    if args.len() == 2 && args[0] == "disk-monitor" {
+        return disk_monitor::serve(&args[1]).await;
+    }
     let (c, command) = Config::load_with_command()?;
     let mut allowed = vec![
+        "GREPTIME_DISK_URL",
         "LISTEN",
         "INGRESS_HTTP_LISTEN",
         "QUIC_LISTEN",
@@ -967,6 +972,17 @@ async fn main() -> Result<()> {
         }
     }
     ext.min_free_bytes = min_free_bytes;
+    if let Some(url) = c.get("GREPTIME_DISK_URL") {
+        ensure!(
+            ext.greptime_data_dir.is_none(),
+            "set only one of PERTISK_GREPTIME_DATA_DIR and PERTISK_GREPTIME_DISK_URL"
+        );
+        let password = pertisk_alerts::notify::secret(&c, "GREPTIME_PASSWORD")?
+            .context("PERTISK_GREPTIME_DISK_URL requires PERTISK_GREPTIME_PASSWORD")?;
+        let monitor = disk_monitor::RemoteDisk::new(url, &password, min_free_bytes)?;
+        monitor.start().await;
+        ext.remote_disk = Some(monitor);
+    }
     ext.backup_timeout = Duration::from_secs(backup_timeout);
     ext.metrics_token = metrics_token;
     ext.notifier = notifier.clone();
@@ -1079,7 +1095,7 @@ async fn main() -> Result<()> {
     result
 }
 
-async fn shutdown() {
+pub(crate) async fn shutdown() {
     #[cfg(unix)]
     {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
