@@ -291,13 +291,33 @@ The test creates a separate namespace in the local kind cluster. It checks that 
 
 ## Releases
 
-Pushing a version tag such as `v0.1.0` runs `.github/workflows/release.yml`. The workflow runs tests, builds native amd64 and arm64 images, and publishes a multi-architecture image to GitHub Container Registry. It also publishes the Helm chart as an OCI artifact and attaches the chart, binary archives, and SHA-256 checksums to a GitHub release.
+Pushing a version tag such as `0.1.2` or `v0.1.2` runs `.github/workflows/release.yml` on self-hosted Linux runners. You can create and push a tag with `make create-tag TAG=0.1.2`.
+
+The workflow runs tests and publishes a multi-architecture image for linux/amd64 and linux/arm64 to `registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring`. The image is tagged with the version and with the version prefixed by `v`; stable releases also update `latest`. It then publishes the Helm chart to https://charts.tools.thaidevops.co with the same version and image. The GitHub release includes the chart, binary archives for both architectures, and SHA-256 checksums.
+
+Configure these GitHub secrets for the repository:
+
+- `HARBOR_USERNAME` and `HARBOR_PASSWORD` for the container registry.
+- `HELM_CHART_TOKEN`, or `HELM_USER` and `HELM_PASSWORD`, for the Helm chart repository.
+
+Optional repository variables `CONTAINER_REGISTRY`, `MONITORING_IMAGE`, and `HELM_CHART_REPO_URL` override the default publishing destinations.
 
 ```sh
+helm repo add pertisk https://charts.tools.thaidevops.co --force-update
+helm repo update pertisk
 helm --kubeconfig "$MONITORING_KUBECONFIG" --kube-context "$MONITORING_CONTEXT" \
-  upgrade --install pertisk-monitoring oci://ghcr.io/<owner>/charts/pertisk-monitoring \
-  --version 0.1.0 --namespace pertisk-monitoring --create-namespace
+  upgrade --install pertisk-monitoring pertisk/pertisk-monitoring \
+  --version 0.1.2 --namespace pertisk-monitoring --create-namespace
 ```
+
+To build and package locally:
+
+```sh
+make docker VERSION=0.1.2
+make package-helm VERSION=0.1.2
+```
+
+After logging in to the container registry, `make docker-push VERSION=0.1.2` builds and pushes both architectures. With the chart repository credentials set, `make release-helm VERSION=0.1.2` publishes the chart.
 
 ## Troubleshooting
 

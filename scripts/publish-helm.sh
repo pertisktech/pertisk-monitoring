@@ -51,7 +51,11 @@ path.write_text("".join(lines))
 PY
 fi
 
-helm package "$CHART" --version "$VERSION" --destination "$WORK"
+if [[ -n "${APP_VERSION:-}" ]]; then
+  helm package "$CHART" --version "$VERSION" --app-version "$APP_VERSION" --destination "$WORK"
+else
+  helm package "$CHART" --version "$VERSION" --destination "$WORK"
+fi
 ARCHIVE="$WORK/pertisk-monitoring-${VERSION}.tgz"
 mkdir -p "$RELEASE_DIR"
 cp "$ARCHIVE" "$RELEASE_DIR/"

@@ -59,3 +59,29 @@ endif
 	@echo "✓ Tag $(TAG) created and pushed successfully"
 
 clean-tag: retag
+# Docker images and Helm charts.
+IMAGE ?= registry.tools.thaidevops.co/pertisk-tech/pertisk-monitoring
+VERSION ?= $(shell awk '/^version:/ {print $$2; exit}' deploy/helm/pertisk-monitoring/Chart.yaml)
+RELEASE_DIR ?= dist/release
+HELM_CHART_REPO_URL ?= https://charts.tools.thaidevops.co
+
+.PHONY: docker docker-push docker-multi package-helm helm-package release-helm publish-helm release
+
+docker:
+	VERSION="$(VERSION)" IMAGE="$(IMAGE)" PLATFORMS="$(PLATFORMS)" PUSH=0 \
+		ARCHIVE_DIR="$(ARCHIVE_DIR)" bash scripts/build-image.sh
+
+docker-push docker-multi:
+	VERSION="$(VERSION)" IMAGE="$(IMAGE)" PLATFORMS="$(PLATFORMS)" PUSH=1 \
+		ARCHIVE_DIR="$(ARCHIVE_DIR)" bash scripts/build-image.sh
+
+package-helm helm-package:
+	VERSION="$(VERSION)" APP_VERSION="$(VERSION)" IMAGE_REPOSITORY="$(IMAGE)" IMAGE_TAG="$(VERSION)" \
+		PACKAGE_ONLY=1 RELEASE_DIR="$(RELEASE_DIR)" bash scripts/publish-helm.sh
+
+release-helm publish-helm:
+	VERSION="$(VERSION)" APP_VERSION="$(VERSION)" IMAGE_REPOSITORY="$(IMAGE)" IMAGE_TAG="$(VERSION)" \
+		PACKAGE_ONLY=0 RELEASE_DIR="$(RELEASE_DIR)" HELM_CHART_REPO_URL="$(HELM_CHART_REPO_URL)" \
+		bash scripts/publish-helm.sh
+
+release: docker-push release-helm
