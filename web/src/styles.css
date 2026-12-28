@@ -5431,3 +5431,34 @@
   padding: 4px 8px;
   font-size: 12px;
 }
+
+.mon-widget-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 20px;
+}
+.mon-widget {
+  grid-column: span var(--widget-width, 6);
+  min-width: 0;
+}
+.mon-widget .mon-panel {
+  height: 100%;
+  margin-bottom: 0;
+}
+.mon-widget .usage-chart {
+  height: var(--widget-height, 240px);
+}
+.mon-widget-editor {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  min-width: 0;
+}
+.mon-widget-editor legend {
+  padding: 0 6px;
+}
+@media (max-width: 900px) {
+  .mon-widget {
+    grid-column: 1 / -1;
+  }
+}

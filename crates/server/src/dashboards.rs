@@ -67,12 +67,7 @@ pub struct Dashboard {
     pub widgets: Vec<Widget>,
 }
 
-fn visible(
-    u: &auth::User,
-    owner: Option<&str>,
-    visibility: &str,
-    shared_with: &[String],
-) -> bool {
+fn visible(u: &auth::User, owner: Option<&str>, visibility: &str, shared_with: &[String]) -> bool {
     visibility == "shared"
         || owner == Some(u.username.as_str())
         || shared_with.iter().any(|s| s == &u.username)
@@ -96,11 +91,7 @@ fn validate_sharing(app: &App, visibility: &str, users: &[String]) -> ApiResult<
         return Err(ApiError::bad("at most 100 users can be specified"));
     }
     for name in users {
-        if app
-            .metadata
-            .get::<auth::User>("users", name)?
-            .is_none()
-        {
+        if app.metadata.get::<auth::User>("users", name)?.is_none() {
             return Err(ApiError::bad(&format!("unknown user: {name}")));
         }
     }
@@ -126,7 +117,9 @@ fn validate(app: &App, d: &mut Dashboard) -> ApiResult<()> {
             w.id = uuid::Uuid::new_v4().to_string();
         }
         if w.id.len() > 100 || !ids.insert(w.id.clone()) {
-            return Err(ApiError::bad("widget IDs must be unique and at most 100 characters"));
+            return Err(ApiError::bad(
+                "widget IDs must be unique and at most 100 characters",
+            ));
         }
         if w.title.len() > 200 || w.metric.len() > 256 {
             return Err(ApiError::bad("widget title or metric is too long"));
@@ -230,7 +223,12 @@ async fn one(
     Ok(Json(readable(&app, &u, &id)?))
 }
 
-fn store_new(app: &App, u: &auth::User, mut d: Dashboard, action: &str) -> ApiResult<Json<Dashboard>> {
+fn store_new(
+    app: &App,
+    u: &auth::User,
+    mut d: Dashboard,
+    action: &str,
+) -> ApiResult<Json<Dashboard>> {
     validate(app, &mut d)?;
     d.id = uuid::Uuid::new_v4().to_string();
     d.owner = Some(u.username.clone());
@@ -383,7 +381,9 @@ fn validate_search(app: &App, u: &auth::User, s: &SavedSearch) -> ApiResult<()> 
         return Err(ApiError::bad("saved search requires a name"));
     }
     if !matches!(s.kind.as_str(), "logs" | "metrics" | "events") {
-        return Err(ApiError::bad("saved search kind must be logs, metrics, or events"));
+        return Err(ApiError::bad(
+            "saved search kind must be logs, metrics, or events",
+        ));
     }
     pertisk_storage::validate_query(&s.query).map_err(|e| ApiError::bad(&e.to_string()))?;
     validate_sharing(app, &s.visibility, &s.shared_with)?;
@@ -407,10 +407,7 @@ fn search_readable(app: &App, u: &auth::User, id: &str) -> ApiResult<SavedSearch
     }
 }
 
-async fn list_searches(
-    State(app): State<App>,
-    h: HeaderMap,
-) -> ApiResult<Json<Vec<SavedSearch>>> {
+async fn list_searches(State(app): State<App>, h: HeaderMap) -> ApiResult<Json<Vec<SavedSearch>>> {
     let u = auth::current(&app, &h)?;
     Ok(Json(
         app.metadata
@@ -446,7 +443,9 @@ async fn create_search(
         .filter(|(_, x)| x.owner == u.username)
         .count();
     if count >= 200 {
-        return Err(ApiError::bad("at most 200 saved searches are allowed per user"));
+        return Err(ApiError::bad(
+            "at most 200 saved searches are allowed per user",
+        ));
     }
     s.id = uuid::Uuid::new_v4().to_string();
     s.owner = u.username.clone();

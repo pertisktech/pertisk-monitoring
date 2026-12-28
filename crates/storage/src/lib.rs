@@ -3,12 +3,12 @@ pub mod backup;
 pub mod gate;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, OnceLock};
 use pertisk_common::*;
 use redb::{Database, ReadableTable, TableDefinition};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, OnceLock};
 use std::{
     future::Future,
     path::Path,
@@ -146,15 +146,17 @@ impl Metadata {
         let mut out = std::collections::BTreeMap::new();
         for item in t.iter()? {
             let (k, v) = item?;
-            out.insert(k.value().to_string(), serde_json::from_str(v.value())?);
+            let value = if k.value() == "_schema/version" {
+                Value::String(v.value().to_string())
+            } else {
+                serde_json::from_str(v.value())?
+            };
+            out.insert(k.value().to_string(), value);
         }
         Ok(out)
     }
 
-    pub fn restore_snapshot(
-        &self,
-        data: &std::collections::BTreeMap<String, Value>,
-    ) -> Result<()> {
+    pub fn restore_snapshot(&self, data: &std::collections::BTreeMap<String, Value>) -> Result<()> {
         ensure!(
             data.get("_schema/version") == Some(&Value::String("1".into())),
             "unsupported or missing metadata schema version in backup"
@@ -164,7 +166,11 @@ impl Metadata {
             let mut t = tx.open_table(META)?;
             t.retain(|_, _| false)?;
             for (k, v) in data {
-                t.insert(k.as_str(), serde_json::to_string(v)?.as_str())?;
+                if k == "_schema/version" {
+                    t.insert(k.as_str(), "1")?;
+                } else {
+                    t.insert(k.as_str(), serde_json::to_string(v)?.as_str())?;
+                }
             }
         }
         tx.commit()?;
@@ -794,12 +800,8 @@ impl TelemetryStore for Greptime {
             self.insert(Signal::Logs, logs).await?;
             self.insert(Signal::Metrics, metrics).await?;
             self.mark_late_rollups(&minutes).await?;
-            self.insert_rows(
-                "pertisk_prom_metrics",
-                analytics::PROM_COLUMNS,
-                prom,
-            )
-            .await?;
+            self.insert_rows("pertisk_prom_metrics", analytics::PROM_COLUMNS, prom)
+                .await?;
             self.insert(Signal::Events, events).await?;
             Ok(())
         })
@@ -929,5 +931,56 @@ mod tests {
         assert!(w.contains("cluster_id = 'allowed'"));
         assert!(w.contains("namespace = 'team'"));
         assert!(w.contains("'x'' or ''1''=''1'"));
+    }
+
+    async fn mock_server(responses: Vec<(u16, &'static str)>) -> (String, Arc<AtomicU64>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let count = Arc::new(AtomicU64::new(0));
+        let c = count.clone();
+        tokio::spawn(async move {
+            for (status, body) in responses {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = vec![0u8; 8192];
+                let _ = socket.read(&mut buf).await;
+                c.fetch_add(1, Ordering::SeqCst);
+                let response = format!(
+                    "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+        (format!("http://{addr}"), count)
+    }
+
+    #[tokio::test]
+    async fn retries_transient_database_failures() {
+        let (url, count) = mock_server(vec![
+            (503, r#"{"error":"unavailable"}"#),
+            (429, r#"{"error":"slow down"}"#),
+            (200, r#"{"output":[{"records":{"rows":[[1]]}}]}"#),
+        ])
+        .await;
+        let db = Greptime::new(&url, None, Retention::default()).unwrap();
+        let rows = db.sql("SELECT 1").await.unwrap();
+        assert_eq!(rows, vec![vec![serde_json::json!(1)]]);
+        assert_eq!(count.load(Ordering::SeqCst), 3);
+        assert_eq!(db.stats.retries.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_invalid_queries() {
+        let (url, count) = mock_server(vec![
+            (400, r#"{"error":"invalid SQL"}"#),
+            (200, r#"{"output":[]}"#),
+        ])
+        .await;
+        let db = Greptime::new(&url, None, Retention::default()).unwrap();
+        assert!(db.sql("bad").await.is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 }

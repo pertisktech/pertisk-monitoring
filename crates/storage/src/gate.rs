@@ -85,11 +85,13 @@ impl WriteGate {
         }
     }
 
-    pub fn try_enter_now(self: &Arc<Self>) -> Result<Option<WriteGuard>, ()> {
+    pub fn try_enter_now(self: &Arc<Self>) -> Result<Option<WriteGuard>, anyhow::Error> {
         if self.held() {
             return Ok(None);
         }
-        self.try_enter().map(Some).ok_or(())
+        self.try_enter()
+            .map(Some)
+            .ok_or_else(|| anyhow::anyhow!("writes are paused"))
     }
 
     pub async fn scope<F: Future>(self: &Arc<Self>, f: F) -> F::Output {
@@ -150,13 +152,7 @@ impl WriteGate {
                 let notified = self.notify.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
-                if self
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .active
-                    == 0
-                {
+                if self.state.lock().unwrap_or_else(|e| e.into_inner()).active == 0 {
                     break;
                 }
                 notified.await;

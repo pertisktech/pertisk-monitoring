@@ -8,12 +8,11 @@ import {
   useApi,
   type AlertRule,
   type AlertState,
-  type Dashboard,
   type SystemInfo,
   type User,
 } from "@/lib/api";
-import { Empty, ErrorBox, MetricChart, Panel, Table, time } from "./common";
-import { downloadJson } from "./explore";
+import { ErrorBox, Panel, Table, time } from "./common";
+import { AlertNotifications, SystemOperations } from "./operations";
 
 function useAction() {
   const client = useQueryClient();
@@ -32,213 +31,6 @@ function useAction() {
     }
   }
   return { run, error, busy };
-}
-
-const defaultMetrics = [
-  "node_cpu_usage_percent",
-  "node_memory_usage_percent",
-  "node_disk_used_bytes",
-  "node_network_receive_bytes_per_second",
-];
-
-export function Dashboards() {
-  const dashboards = useApi<Dashboard[]>("/dashboards");
-  const names = useApi<string[]>("/metrics/names");
-  const me = useApi<User>("/auth/me");
-  const [editing, setEditing] = useState<Dashboard | null>(null);
-  const action = useAction();
-  const canEdit = me.data?.role === "admin" || me.data?.role === "editor";
-  const available = Array.from(
-    new Set([...defaultMetrics, ...(names.data ?? []), ...(editing?.metrics ?? [])]),
-  ).sort();
-
-  return (
-    <>
-      <PageHeading
-        title="Dashboards"
-        description="Create shared views of the metrics that matter to your team."
-        actions={
-          canEdit && (
-            <div className="mon-actions">
-              <label className="mon-file-button">
-                Import JSON
-                <input
-                  type="file"
-                  accept="application/json,.json"
-                  aria-label="Import dashboard JSON"
-                  disabled={action.busy}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = "";
-                    if (!file) return;
-                    void action.run(async () => {
-                      if (file.size > 1024 * 1024) throw new Error("Dashboard file exceeds 1 MiB.");
-                      let value: unknown;
-                      try {
-                        value = JSON.parse(await file.text());
-                      } catch {
-                        throw new Error("The selected file is not valid JSON.");
-                      }
-                      const d = value as Partial<Dashboard> | null;
-                      if (
-                        !d ||
-                        typeof d !== "object" ||
-                        typeof d.name !== "string" ||
-                        !d.name.trim() ||
-                        d.name.length > 200 ||
-                        !Array.isArray(d.metrics) ||
-                        d.metrics.length > 24 ||
-                        !d.metrics.every((m) => typeof m === "string" && m.length > 0)
-                      ) {
-                        throw new Error(
-                          "A dashboard needs a name and a list of at most 24 metric names.",
-                        );
-                      }
-                      await api("/dashboards", {
-                        method: "POST",
-                        body: { ...d, id: "", metrics: Array.from(new Set(d.metrics)) },
-                      });
-                    });
-                  }}
-                />
-              </label>
-              <Button
-                onClick={() =>
-                  setEditing({ id: "", name: "", metrics: defaultMetrics.slice(0, 2) })
-                }
-              >
-                New dashboard
-              </Button>
-            </div>
-          )
-        }
-      />
-      <ErrorBox error={dashboards.error || action.error} />
-      {editing && (
-        <Panel title={editing.id ? "Edit dashboard" : "New dashboard"}>
-          <form
-            className="mon-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void action.run(async () => {
-                if (editing.id) {
-                  await api(`/dashboards/${editing.id}`, { method: "PUT", body: editing });
-                } else {
-                  await api("/dashboards", { method: "POST", body: editing });
-                }
-                setEditing(null);
-              });
-            }}
-          >
-            <label>
-              Name
-              <input
-                required
-                maxLength={200}
-                value={editing.name}
-                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-              />
-            </label>
-            <fieldset>
-              <legend>Metrics</legend>
-              <div className="mon-checks">
-                {available.map((name) => (
-                  <label key={name}>
-                    <input
-                      type="checkbox"
-                      checked={editing.metrics.includes(name)}
-                      onChange={(e) =>
-                        setEditing({
-                          ...editing,
-                          metrics: e.target.checked
-                            ? [...editing.metrics, name]
-                            : editing.metrics.filter((m) => m !== name),
-                        })
-                      }
-                    />
-                    {name}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <div className="mon-actions">
-              <Button type="submit" disabled={action.busy}>
-                Save dashboard
-              </Button>
-              <Button type="button" variant="outline" onClick={() => setEditing(null)}>
-                Cancel
-              </Button>
-            </div>
-          </form>
-        </Panel>
-      )}
-      {dashboards.isPending && <Empty>Loading…</Empty>}
-      {dashboards.data?.length === 0 && !editing && (
-        <Panel title="No dashboards">
-          <Empty>Create a dashboard to combine metric charts.</Empty>
-        </Panel>
-      )}
-      {dashboards.data?.map((d) => (
-        <section key={d.id} className="mon-section">
-          <div className="mon-section-heading">
-            <h2>{d.name}</h2>
-            <div className="mon-actions">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  const { id: _id, ...rest } = d;
-                  downloadJson(
-                    `${d.name.replace(/[^a-z0-9_-]+/gi, "-").replace(/^-|-$/g, "") || "dashboard"}.json`,
-                    rest,
-                  );
-                }}
-              >
-                Export JSON
-              </Button>
-              {canEdit && (
-                <>
-                  <Button variant="outline" size="sm" onClick={() => setEditing(d)}>
-                    Edit
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={action.busy}
-                    onClick={() =>
-                      void action.run(() =>
-                        api("/dashboards", {
-                          method: "POST",
-                          body: { ...d, id: "", name: `${d.name.slice(0, 193)} (copy)` },
-                        }),
-                      )
-                    }
-                  >
-                    Duplicate
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      if (window.confirm(`Delete dashboard "${d.name}"?`))
-                        void action.run(() => api(`/dashboards/${d.id}`, { method: "DELETE" }));
-                    }}
-                  >
-                    Delete
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
-          <div className="mon-grid">
-            {d.metrics.map((m) => (
-              <MetricChart key={m} name={m} nodeLevel={m.startsWith("node_")} />
-            ))}
-          </div>
-        </section>
-      ))}
-    </>
-  );
 }
 
 export function Alerts() {
@@ -488,6 +280,7 @@ export function Alerts() {
           empty="No alert rules configured."
         />
       </Panel>
+      <AlertNotifications />
       <Panel
         title="History"
         actions={
@@ -589,6 +382,7 @@ export function Settings() {
       </Panel>
       {isAdmin && (
         <>
+          <SystemOperations />
           <Panel title="Users">
             <Table
               columns={["Username", "Role", "Cluster", "Namespace", ""]}

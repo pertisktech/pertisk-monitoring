@@ -2,6 +2,12 @@
 
 Kubernetes monitoring and logging with a Rust API, Rust collection agents, GreptimeDB, and a React dashboard based on Spanline.
 
+## Architecture
+
+Agents run on each Kubernetes node and collect container logs, hardware metrics, container metrics, and annotated application metrics. They buffer compressed batches on disk and send them to the server over HTTP/3, falling back to HTTPS over HTTP/2 or HTTP/1.1 when UDP is unavailable. The server watches the Kubernetes API, evaluates alerts, and serves the React dashboard. GreptimeDB stores logs, metrics, and events; redb stores users, dashboards, and settings.
+
+For a complete local Kubernetes installation, run `scripts/kind.sh up`. See [deployment documentation](docs/deployment.md) for Helm installation and [operations documentation](docs/operations.md) for notifications, backups, and restore.
+
 ## Local development
 
 Requirements: Rust stable, Node.js 22 or newer, Docker, and OpenSSL.
@@ -51,7 +57,7 @@ The server and agent accept `--config path/to/config.json`. Environment variable
 | `PERTISK_KUBERNETES` | `false` | Collect Kubernetes resources and events using the current kubeconfig or service account |
 | `PERTISK_ALERT_WEBHOOK` | None | Webhook receiving firing and resolved alerts |
 
-Additional ingestion tokens can be created on the Settings page.
+Additional ingestion tokens can be created on the Settings page. See [operations documentation](docs/operations.md) for retention, storage, notification, and backup settings.
 
 ### Agent
 
@@ -70,15 +76,40 @@ Additional ingestion tokens can be created on the Settings page.
 | `PERTISK_KUBERNETES` | `false` | Discover pods and annotated metrics endpoints from inside Kubernetes |
 | `PERTISK_SCRAPE_TARGETS` | `[]` | JSON array such as `[{"url":"http://127.0.0.1:9090/metrics"}]` |
 | `PERTISK_DEMO` | `false` | Generate synthetic telemetry |
+| `PERTISK_SPOOL_MAX_BYTES` | `67108864` | Maximum disk spool size in bytes |
+| `PERTISK_LOG_SOURCE` | `file` | `file`, `api`, or `auto`; API modes require `PERTISK_KUBERNETES=true` and access to `pods/log` |
+| `PERTISK_LOG_REDACT` | None | Additional sensitive fields, as a comma-separated list or JSON array; a JSON object can contain `fields` and `patterns` |
+| `PERTISK_LOG_MULTILINE` | `off` | `stacktrace`, `start:<pattern>`, or `continue:<pattern>` |
+| `PERTISK_LOG_MULTILINE_TIMEOUT_SECONDS` | `5` | Time before an incomplete multiline entry is emitted |
+| `PERTISK_GPU_URL` | None | DCGM exporter metrics URL |
+| `PERTISK_SCRAPE_TIMEOUT_SECONDS` | `5` | Application metrics scrape timeout, up to 60 seconds |
 
 Annotate application pods with `prometheus.io/scrape: "true"`, `prometheus.io/port`, and `prometheus.io/path` to enable scraping. The performance page expects `http_requests_total` and `http_request_duration_seconds_bucket` metrics.
+
+## Using the dashboard
+
+- **Overview, Nodes, and Hardware** show cluster health and resource usage.
+- **Workloads & pods** links resources to related pods, logs, and events. Enable **Show deleted resources** to inspect recently deleted resources.
+- The log explorer searches historical logs, shows surrounding entries, saves searches, and streams live logs.
+- Drag across a metric chart to select a time range and inspect related logs and events.
+- Custom dashboards support widget editing, resizing, sharing, duplication, and JSON import and export.
+- Alert rules monitor metrics, log counts, and missing agents. Silences temporarily suppress notifications.
+
+## API
+
+The OpenAPI contract is available at `/api/v1/openapi.json` and in [docs/openapi.json](docs/openapi.json). After changing the API, run `node scripts/generate-api.mjs` to regenerate the contract and `web/src/lib/generated-api.ts`.
 
 ## Tests
 
 ```sh
 make test
 make lint
+node scripts/generate-api.mjs --check
 cd web && npm run typecheck && npm run lint && npm test
 ```
 
-See [tasks/progress.md](tasks/progress.md) for implementation status.
+Set `PERTISK_TEST_GREPTIME_URL` to a disposable GreptimeDB instance to run storage integration tests. The [CI workflow](.github/workflows/ci.yml) also configures separate databases for backup and restore tests.
+
+To measure ingestion throughput on a test server, set `PERTISK_INGEST_TOKEN` and run `python3 scripts/load-test.py --url https://localhost:8443 --ca-cert .data/tls/cert.pem`.
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes and [tasks/progress.md](tasks/progress.md) for implementation status.

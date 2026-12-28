@@ -54,7 +54,11 @@ pub fn validate_configured(target: &ScrapeTarget) -> Result<()> {
     Ok(())
 }
 
-pub fn discovered_targets(pods: &[serde_json::Value], node: &str, cluster: &str) -> Vec<ScrapeTarget> {
+pub fn discovered_targets(
+    pods: &[serde_json::Value],
+    node: &str,
+    cluster: &str,
+) -> Vec<ScrapeTarget> {
     let mut targets = vec![];
     let mut seen = BTreeSet::new();
     for p in pods {
@@ -253,20 +257,31 @@ mod tests {
     #[test]
     fn restricts_discovered_targets() {
         let good = pod("10.0.0.1", json!({"prometheus.io/scrape":"true"}));
-        assert_eq!(discovered_targets(std::slice::from_ref(&good), "n", "c").len(), 1);
+        assert_eq!(
+            discovered_targets(std::slice::from_ref(&good), "n", "c").len(),
+            1
+        );
         assert!(discovered_targets(&[good], "other", "c").is_empty());
-        for ip in ["127.0.0.1", "169.254.169.254", "0.0.0.0", "::1", "fe80::1", "example.com"] {
+        for ip in [
+            "127.0.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "::1",
+            "fe80::1",
+            "example.com",
+        ] {
             assert!(
-                discovered_targets(
-                    &[pod(ip, json!({"prometheus.io/scrape":"true"}))],
-                    "n",
-                    "c"
-                )
-                .is_empty(),
+                discovered_targets(&[pod(ip, json!({"prometheus.io/scrape":"true"}))], "n", "c")
+                    .is_empty(),
                 "{ip}"
             );
         }
-        for path in ["//evil.test/metrics", "http://evil.test", "/x#fragment", "/\\evil"] {
+        for path in [
+            "//evil.test/metrics",
+            "http://evil.test",
+            "/x#fragment",
+            "/\\evil",
+        ] {
             assert!(discovered_targets(
                 &[pod(
                     "10.0.0.1",

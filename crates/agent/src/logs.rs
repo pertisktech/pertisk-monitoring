@@ -1283,4 +1283,204 @@ mod tests {
         assert_eq!(logs[0].message, "new");
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    struct Fixture {
+        root: PathBuf,
+        file: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("pertisk-logs-{}", uuid::Uuid::new_v4()));
+            let dir = root.join("default_web_uid").join("app");
+            std::fs::create_dir_all(&dir).unwrap();
+            Self {
+                file: dir.join("0.log"),
+                root,
+            }
+        }
+
+        fn rotated(&self, suffix: &str) -> PathBuf {
+            PathBuf::from(format!("{}.{suffix}", self.file.display()))
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn collect(f: &Fixture, t: &mut Tailer, cp: &mut Option<Checkpoint>) -> Vec<String> {
+        let mut out = Vec::new();
+        for _ in 0..20 {
+            let groups = discover_groups(&f.root).unwrap();
+            let step = t.step(&groups[0], cp.as_ref(), "node", "cluster").unwrap();
+            out.extend(step.records.into_iter().map(|r| r.message));
+            *cp = Some(step.checkpoint);
+            if !step.more {
+                break;
+            }
+        }
+        out
+    }
+
+    fn cri(text: &str) -> String {
+        format!("2026-12-28T00:00:00Z stdout F {text}\n")
+    }
+
+    #[test]
+    fn drains_multiple_rotations_before_replacement() {
+        let f = Fixture::new();
+        let mut t = Tailer::default();
+        let mut cp = None;
+        std::fs::write(&f.file, cri("one")).unwrap();
+        assert_eq!(collect(&f, &mut t, &mut cp), ["one"]);
+
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&f.file)
+            .unwrap()
+            .write_all(cri("two").as_bytes())
+            .unwrap();
+        std::fs::rename(&f.file, f.rotated("20261228-000001")).unwrap();
+        std::fs::write(&f.file, cri("three")).unwrap();
+        std::fs::rename(&f.file, f.rotated("20261228-000002")).unwrap();
+        std::fs::write(&f.file, cri("four")).unwrap();
+
+        // Restore checkpoints as after an agent restart.
+        let encoded = serde_json::to_vec(&cp).unwrap();
+        cp = serde_json::from_slice(&encoded).unwrap();
+        let mut restarted = Tailer::default();
+        assert_eq!(
+            collect(&f, &mut restarted, &mut cp),
+            ["two", "three", "four"]
+        );
+        assert!(collect(&f, &mut restarted, &mut cp).is_empty());
+
+        let r = resource_for(&f.file, "node", "cluster");
+        assert_eq!(r.pod, "web");
+        assert_eq!(r.pod_uid, "uid");
+        assert_eq!(r.container, "app");
+    }
+
+    #[test]
+    fn reads_compressed_rotations_and_copytruncate() {
+        let f = Fixture::new();
+        let mut t = Tailer::default();
+        let mut cp = None;
+        std::fs::write(&f.file, cri("first")).unwrap();
+        collect(&f, &mut t, &mut cp);
+
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder
+            .write_all((cri("first") + &cri("compressed tail")).as_bytes())
+            .unwrap();
+        std::fs::write(f.rotated("20261228-000001.gz"), encoder.finish().unwrap()).unwrap();
+        std::fs::remove_file(&f.file).unwrap();
+        std::fs::write(&f.file, cri("replacement")).unwrap();
+        t = Tailer::default();
+        assert_eq!(
+            collect(&f, &mut t, &mut cp),
+            ["compressed tail", "replacement"]
+        );
+
+        let old = cri("replacement") + &cri("copied tail");
+        std::fs::write(f.rotated("1"), old).unwrap();
+        std::fs::write(&f.file, cri("after truncation")).unwrap();
+        assert_eq!(
+            collect(&f, &mut t, &mut cp),
+            ["copied tail", "after truncation"]
+        );
+
+        // Truncation followed by regrowth beyond the previous offset.
+        std::fs::write(
+            &f.file,
+            cri("completely different content that is longer than before"),
+        )
+        .unwrap();
+        assert_eq!(
+            collect(&f, &mut t, &mut cp),
+            ["completely different content that is longer than before"]
+        );
+    }
+
+    #[test]
+    fn combines_multiline_and_redacts_configured_fields() {
+        let f = Fixture::new();
+        let mut t = Tailer::new(Options {
+            multiline: Multiline::parse("stacktrace").unwrap(),
+            redactor: Redactor::parse("email,customer_id").unwrap(),
+            multiline_timeout_ms: 5000,
+        });
+        let mut cp = None;
+        std::fs::write(&f.file, cri("ERROR failed") + &cri("  at service.call()")).unwrap();
+        assert!(collect(&f, &mut t, &mut cp).is_empty());
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&f.file)
+            .unwrap()
+            .write_all(
+                (cri("Caused by: bad input")
+                    + &cri(
+                        r#"{"message":"ok","email":"a@example.com","nested":{"customer-id":4}}"#,
+                    ))
+                    .as_bytes(),
+            )
+            .unwrap();
+        let out = collect(&f, &mut t, &mut cp);
+        assert_eq!(
+            out[0],
+            "ERROR failed\n  at service.call()\nCaused by: bad input"
+        );
+        cp.as_mut().unwrap().pending_since = Some(now_ms() - 10_000);
+        let out = collect(&f, &mut t, &mut cp);
+        assert_eq!(out, ["ok"]);
+
+        let r = Redactor::parse(r#"{"fields":["email"],"patterns":["private-[0-9]+"]}"#).unwrap();
+        assert_eq!(r.redact("email=a@example.com ok"), "email=[REDACTED] ok");
+        assert_eq!(r.redact("private-123"), "[REDACTED]");
+        let j: serde_json::Value =
+            serde_json::from_str(&r.redact(r#"{"email":"x","password":"y","keep":1}"#)).unwrap();
+        assert_eq!(j["email"], "[REDACTED]");
+        assert_eq!(j["password"], "[REDACTED]");
+        assert_eq!(j["keep"], 1);
+    }
+
+    #[test]
+    fn handles_malformed_bytes_and_legacy_checkpoints() {
+        let f = Fixture::new();
+        std::fs::write(
+            &f.file,
+            b"\xff\xfe invalid\n2026-12-28T00:00:00Z stderr F problem\n",
+        )
+        .unwrap();
+        let (records, cp) = read_file(&f.file, None, "n", "c").unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[1].stream, "stderr");
+        let legacy = serde_json::json!({"identity":cp.identity,"offset":cp.offset});
+        let legacy: Checkpoint = serde_json::from_value(legacy).unwrap();
+        let (records, _) = read_file(&f.file, Some(&legacy), "n", "c").unwrap();
+        assert!(records.is_empty());
+    }
+
+    #[test]
+    fn drains_deleted_file_from_retained_handle() {
+        let f = Fixture::new();
+        let mut t = Tailer::default();
+        let mut cp = None;
+        std::fs::write(&f.file, cri("start")).unwrap();
+        collect(&f, &mut t, &mut cp);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&f.file)
+            .unwrap()
+            .write_all(cri("last").as_bytes())
+            .unwrap();
+        std::fs::remove_file(&f.file).unwrap();
+        let missing = t.retained_missing(&Default::default());
+        assert_eq!(missing.len(), 1);
+        let step = t.step(&missing[0], cp.as_ref(), "n", "c").unwrap();
+        assert_eq!(step.records[0].message, "last");
+    }
 }

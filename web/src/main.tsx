@@ -41,7 +41,8 @@ import {
   Performance,
   ResourcesPage,
 } from "@/components/monitoring/pages";
-import { Alerts, Dashboards, Settings } from "@/components/monitoring/manage";
+import { Alerts, Settings } from "@/components/monitoring/manage";
+import { Dashboards } from "@/components/monitoring/dashboards";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },

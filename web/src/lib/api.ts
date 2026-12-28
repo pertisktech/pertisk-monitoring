@@ -1,3 +1,5 @@
+import type * as Generated from "./generated-api";
+
 import { useQuery } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
@@ -101,97 +103,74 @@ export function usePost<T>(path: string, body: unknown, enabled = true) {
   });
 }
 
-export interface Resource {
-  cluster_id: string;
-  node: string;
-  namespace: string;
-  workload_kind: string;
-  workload_name: string;
-  pod: string;
-  pod_uid: string;
-  container: string;
-  labels: Record<string, string>;
-}
-export interface KubeResource {
-  kind: string;
-  uid: string;
-  name: string;
+// The server serializes defaulted fields in every response.
+type ResponseData<T> = { [K in keyof T]-?: Exclude<T[K], undefined> };
+
+export type Resource = ResponseData<Generated.Resource>;
+export type KubeResource = Omit<ResponseData<Generated.ResourceRecord>, "resource" | "details"> & {
   resource: Resource;
-  status: string;
   details: Record<string, unknown>;
-}
-export interface LogRecord {
-  timestamp: number;
-  record_id: string;
+};
+export type LogRecord = Omit<
+  ResponseData<Generated.LogRecord>,
+  "resource" | "observed_timestamp"
+> & {
   resource: Resource;
-  severity: string;
-  stream: string;
-  message: string;
-  attributes: Record<string, unknown>;
-  trace_id: string;
-}
-export interface MetricRecord {
-  timestamp: number;
-  record_id: string;
+  observed_timestamp?: number;
+};
+export type MetricRecord = Omit<
+  ResponseData<Generated.MetricRecord>,
+  "resource" | "metric_type"
+> & {
   resource: Resource;
-  name: string;
-  value: number;
-  labels: Record<string, string>;
-}
-export interface EventRecord {
-  timestamp: number;
-  record_id: string;
+  metric_type?: Generated.MetricRecord["metric_type"];
+};
+export type EventRecord = Omit<ResponseData<Generated.EventRecord>, "resource"> & {
   resource: Resource;
-  event_type: string;
-  reason: string;
-  message: string;
-  count: number;
-}
-export interface Cursor {
-  timestamp: number;
-  record_id: string;
-}
+};
+export type Cursor = Generated.Cursor;
+export type MetricResult = Omit<Generated.MetricResult, "latest"> & { latest: MetricRecord[] };
+export type User = Omit<Generated.User, "scope"> & {
+  scope: { [K in keyof Generated.Scope]-?: Exclude<Generated.Scope[K], undefined> };
+};
+export type AlertRule = Omit<ResponseData<Generated.AlertRule>, "id" | "operator" | "channels"> & {
+  id?: string;
+  operator: string;
+  channels?: Generated.AlertRule["channels"];
+};
+export type AlertState = Omit<Generated.AlertState, "notified" | "status"> & { status: string };
+
 export interface Page<T> {
   items: T[];
   next_cursor: Cursor | null;
 }
-export interface MetricResult {
-  points: { timestamp: number; value: number }[];
-  latest: MetricRecord[];
-  truncated: boolean;
-}
-export interface User {
-  username: string;
-  role: "admin" | "editor" | "viewer";
-  scope: { cluster_id: string | null; namespace: string | null };
-}
-export interface AlertRule {
-  id?: string;
-  name: string;
-  kind: "metric" | "logs" | "agent";
+export interface DashboardWidget {
+  id: string;
+  title: string;
+  type: string;
   metric: string;
-  operator: string;
-  threshold: number;
-  window_seconds: number;
-  for_seconds: number;
-  severity: string;
-  enabled: boolean;
-  namespace: string | null;
-  silenced_until: number | null;
+  aggregation?: "avg" | "sum" | "max" | "min" | "rate" | null;
+  layout: { x: number; y: number; w: number; h: number };
+  filters?: {
+    cluster_id?: string | null;
+    namespace?: string | null;
+    node?: string | null;
+    pod?: string | null;
+    from?: number | null;
+    to?: number | null;
+    [key: string]: unknown;
+  } | null;
 }
-export interface AlertState {
-  rule_id: string;
-  name: string;
-  status: string;
-  severity: string;
-  value: number | null;
-  since: number;
-  updated: number;
-}
+
 export interface Dashboard {
   id: string;
   name: string;
   metrics: string[];
+  description?: string;
+  visibility?: "shared" | "private";
+  owner?: string | null;
+  shared_with?: string[];
+  widgets?: DashboardWidget[];
 }
 export interface SystemInfo {
   version: string;

@@ -5,14 +5,87 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      greptimedb:
+        image: greptime/greptimedb:v1.3.3
+        ports:
+          - 4000:4000
+        options: >-
+          --health-cmd "curl -fsS http://127.0.0.1:4000/health"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      greptimedb-backup-source:
+        image: greptime/greptimedb:v1.3.3
+        ports:
+          - 4001:4000
+        options: >-
+          --health-cmd "curl -fsS http://127.0.0.1:4000/health"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      greptimedb-backup-target:
+        image: greptime/greptimedb:v1.3.3
+        ports:
+          - 4002:4000
+        options: >-
+          --health-cmd "curl -fsS http://127.0.0.1:4000/health"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PERTISK_TEST_GREPTIME_URL: http://127.0.0.1:4000
+      PERTISK_TEST_BACKUP_SOURCE_URL: http://127.0.0.1:4001
+      PERTISK_TEST_BACKUP_TARGET_URL: http://127.0.0.1:4002
+      PERTISK_REQUIRE_GREPTIME: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Wait for GreptimeDB
+        run: |
+          for port in 4000 4001 4002; do
+            for attempt in $(seq 1 30); do
+              if curl -fsS "http://127.0.0.1:${port}/health"; then
+                break
+              fi
+              if [ "$attempt" -eq 30 ]; then
+                echo "GreptimeDB on port ${port} did not become ready"
+                exit 1
+              fi
+              sleep 2
+            done
+          done
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+  api-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/generate-api.mjs --check
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm audit --audit-level=high
+        working-directory: web
   frontend:
     runs-on: ubuntu-latest
     defaults:

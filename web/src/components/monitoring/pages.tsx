@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { LogContext, LogVolume, RelatedEvents, ResourceDetails, VirtualLogs } from "./explore";
+import { SavedSearches } from "./saved-searches";
+import { PromQL } from "./promql";
 import { useQuery } from "@tanstack/react-query";
 import { Download, Pause, Play } from "lucide-react";
 import { PageHeading, Status } from "@/components/ops/shared";
@@ -131,6 +133,8 @@ export function ResourcesPage({ nodes = false }: { nodes?: boolean }) {
   const { filters: f, setFilters } = useFilters();
   const [kind, setKind] = useState(nodes ? "Node" : "Pod");
   const [search, setSearch] = useState("");
+  const [showDeleted, setShowDeleted] = useState(false);
+  const deleted = useApi<KubeResource[]>("/deleted-resources", showDeleted && !nodes);
   const [selected, setSelected] = useState<KubeResource | null>(null);
   const kinds = Array.from(
     new Set([
@@ -145,7 +149,14 @@ export function ResourcesPage({ nodes = false }: { nodes?: boolean }) {
       ...resources.items.map((r) => r.kind),
     ]),
   ).filter((k) => k !== "Node");
-  const rows = resources.items.filter(
+  const deletedItems = (deleted.data ?? []).filter(
+    (r) =>
+      (!f.cluster || r.resource.cluster_id === f.cluster) &&
+      (!f.namespace || r.resource.namespace === f.namespace) &&
+      (!f.node || r.resource.node === f.node) &&
+      (!f.pod || r.resource.pod === f.pod),
+  );
+  const rows = [...resources.items, ...(showDeleted && !nodes ? deletedItems : [])].filter(
     (r) => r.kind === kind && r.name.toLowerCase().includes(search.toLowerCase()),
   );
   const agents = (system.data?.agents ?? []).filter(
@@ -164,7 +175,7 @@ export function ResourcesPage({ nodes = false }: { nodes?: boolean }) {
             : "Inspect workload health, restarts, and resource allocation."
         }
       />
-      <ErrorBox error={resources.error} />
+      <ErrorBox error={resources.error || (showDeleted ? deleted.error : null)} />
       <div className="mon-filters">
         {!nodes && (
           <select aria-label="Resource kind" value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -179,6 +190,16 @@ export function ResourcesPage({ nodes = false }: { nodes?: boolean }) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        {!nodes && (
+          <label>
+            <input
+              type="checkbox"
+              checked={showDeleted}
+              onChange={(e) => setShowDeleted(e.target.checked)}
+            />{" "}
+            Show deleted resources
+          </label>
+        )}
       </div>
       <Panel title={nodes ? "Kubernetes nodes" : kind}>
         {resources.isPending ? (
@@ -457,6 +478,7 @@ export function Performance() {
           }))}
         />
       </Panel>
+      <PromQL />
       <RelatedEvents query={queryFor(filters)} />
     </>
   );
@@ -651,6 +673,15 @@ export function Logs() {
           Search
         </Button>
       </form>
+      <SavedSearches
+        search={search}
+        severity={severity}
+        onApply={(text, level) => {
+          setSearch(text);
+          setSubmitted(text);
+          setSeverity(level);
+        }}
+      />
       <LogVolume logs={logs} truncated={!live && !!cursor} />
       <Panel
         title={live ? "Live logs" : "Historical logs"}

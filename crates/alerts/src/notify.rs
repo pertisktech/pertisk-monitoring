@@ -7,14 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-pub const SECRET_KEYS: &[&str] = &[
-    "ALERT_WEBHOOK",
-    "ALERT_WEBHOOK_TOKEN",
-    "ALERT_SLACK_WEBHOOK",
-    "SMTP_USER",
-    "SMTP_PASSWORD",
-];
-
 pub const CONFIG_KEYS: &[&str] = &[
     "ALERT_WEBHOOK",
     "ALERT_WEBHOOK_FILE",
@@ -120,7 +112,10 @@ impl Notifier {
                 _ => bail!("PERTISK_SMTP_TLS must be starttls, tls, or none"),
             };
             let port = c.number("SMTP_PORT", default_port)?;
-            ensure!(port <= 65535, "PERTISK_SMTP_PORT must be between 1 and 65535");
+            ensure!(
+                port <= 65535,
+                "PERTISK_SMTP_PORT must be between 1 and 65535"
+            );
             ensure!(
                 user.is_some() == password.is_some(),
                 "PERTISK_SMTP_USER and PERTISK_SMTP_PASSWORD must be set together"
@@ -246,7 +241,11 @@ impl Notifier {
             .any(|c| c.name == channel && c.configured)
     }
 
-    async fn once(&self, channel: &str, state: &AlertState) -> std::result::Result<(), (String, bool)> {
+    async fn once(
+        &self,
+        channel: &str,
+        state: &AlertState,
+    ) -> std::result::Result<(), (String, bool)> {
         let text = format!("[{}] {}", state.status.to_uppercase(), state.name);
         match channel {
             "webhook" | "slack" => {
@@ -310,11 +309,8 @@ impl Notifier {
                 let message = builder
                     .body(body)
                     .map_err(|e| (format!("cannot build email: {e}"), false))?;
-                match tokio::time::timeout(
-                    Duration::from_secs(15),
-                    email.transport.send(message),
-                )
-                .await
+                match tokio::time::timeout(Duration::from_secs(15), email.transport.send(message))
+                    .await
                 {
                     Ok(Ok(_)) => Ok(()),
                     Ok(Err(e)) => Err((format!("SMTP delivery failed: {e}"), !e.is_permanent())),
@@ -350,9 +346,7 @@ impl Notifier {
                             error: Some(error),
                         };
                     }
-                    let delay = self
-                        .retry_delay
-                        .saturating_mul(1 << (attempts - 1).min(5));
+                    let delay = self.retry_delay.saturating_mul(1 << (attempts - 1).min(5));
                     tokio::time::sleep(delay).await;
                 }
             }

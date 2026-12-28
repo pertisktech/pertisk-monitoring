@@ -206,6 +206,8 @@ pub struct Cursor {
     pub record_id: String,
 }
 
+pub type ConfigCommand = (String, Option<String>);
+
 /// Configuration from an optional JSON file, overridden by PERTISK_* environment variables.
 #[derive(Debug, Clone, Default)]
 pub struct Config {
@@ -214,12 +216,34 @@ pub struct Config {
 
 impl Config {
     pub fn load() -> Result<Self> {
+        Self::load_inner(false).map(|(c, _)| c)
+    }
+
+    /// Load configuration together with an optional server maintenance command.
+    pub fn load_with_command() -> Result<(Self, Option<ConfigCommand>)> {
+        Self::load_inner(true)
+    }
+
+    fn load_inner(commands: bool) -> Result<(Self, Option<ConfigCommand>)> {
         let mut values = HashMap::new();
         let mut args = std::env::args().skip(1);
         let mut file = std::env::var("PERTISK_CONFIG").ok();
+        let mut command = None;
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--config" => file = Some(args.next().context("--config requires a file path")?),
+                "--generate-openapi" | "restore" | "verify-backup" if commands => {
+                    ensure!(command.is_none(), "only one command can be specified");
+                    let value = if arg == "--generate-openapi" {
+                        None
+                    } else {
+                        Some(
+                            args.next()
+                                .with_context(|| format!("{arg} requires a backup directory"))?,
+                        )
+                    };
+                    command = Some((arg, value));
+                }
                 _ => bail!("unknown argument: {arg}"),
             }
         }
@@ -244,7 +268,16 @@ impl Config {
                 }
             }
         }
-        Ok(Self { values })
+        Ok((Self { values }, command))
+    }
+
+    pub fn from_pairs<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        Self {
+            values: pairs
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
     }
 
     pub fn get(&self, key: &str) -> Option<String> {

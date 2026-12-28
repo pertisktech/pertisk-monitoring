@@ -321,10 +321,12 @@ impl Greptime {
     }
 
     /// Return per-series counter increments, aggregated in the database.
-    pub async fn counter_summary(&self, q: &Query, scope: &Scope) -> Result<(Vec<CounterSummary>, bool)> {
-        let (units, _) = self
-            .source_units(q, scope, MetricSource::Auto)
-            .await?;
+    pub async fn counter_summary(
+        &self,
+        q: &Query,
+        scope: &Scope,
+    ) -> Result<(Vec<CounterSummary>, bool)> {
+        let (units, _) = self.source_units(q, scope, MetricSource::Auto).await?;
         let sql = format!(
             "{} SELECT series, SUM(total_delta), SUM(total_duration),
                       last_value(payload ORDER BY last_ts ASC, last_id ASC)
@@ -361,12 +363,10 @@ impl Greptime {
                 where_clause(q, scope)?
             ))
             .await?;
-        Ok(rows
-            .first()
-            .and_then(|r| r.first())
-            .and_then(Value::as_f64))
+        Ok(rows.first().and_then(|r| r.first()).and_then(Value::as_f64))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn log_context(
         &self,
         timestamp: i64,
@@ -548,12 +548,8 @@ impl Greptime {
                 )
             })
             .collect();
-        self.insert_rows(
-            "pertisk_storage_state",
-            "ts, state_key, state_value",
-            rows,
-        )
-        .await
+        self.insert_rows("pertisk_storage_state", "ts, state_key, state_value", rows)
+            .await
     }
 
     async fn dirty_minutes(&self) -> Result<Vec<(String, i64)>> {
@@ -565,7 +561,10 @@ impl Greptime {
             .await?;
         rows.into_iter()
             .map(|r| {
-                let key = r[0].as_str().context("invalid dirty rollup key")?.to_string();
+                let key = r[0]
+                    .as_str()
+                    .context("invalid dirty rollup key")?
+                    .to_string();
                 let minute = r[1]
                     .as_str()
                     .context("invalid dirty rollup value")?

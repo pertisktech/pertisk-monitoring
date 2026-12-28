@@ -36,13 +36,17 @@ RUN apt-get update \
     && chown 10001:10001 /data
 COPY --from=rust /out/pertisk-server /out/pertisk-agent /usr/local/bin/
 COPY --from=web /src/web/dist /app/web
-ENV PERTISK_LISTEN=0.0.0.0:8443 \
-    PERTISK_DATA_DIR=/data \
-    PERTISK_WEB_DIR=/app/web
+COPY --chmod=755 <<'EOF' /usr/local/bin/pertisk-server-entrypoint
+#!/bin/sh
+export PERTISK_LISTEN="${PERTISK_LISTEN:-0.0.0.0:8443}"
+export PERTISK_WEB_DIR="${PERTISK_WEB_DIR:-/app/web}"
+exec /usr/local/bin/pertisk-server "$@"
+EOF
+ENV PERTISK_DATA_DIR=/data
 WORKDIR /app
 USER 10001:10001
 EXPOSE 8443/tcp 8443/udp
-ENTRYPOINT ["/usr/local/bin/pertisk-server"]
+ENTRYPOINT ["/usr/local/bin/pertisk-server-entrypoint"]
 
 FROM runtime AS agent
 ENV PERTISK_DATA_DIR=/data

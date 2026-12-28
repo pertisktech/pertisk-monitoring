@@ -131,8 +131,7 @@ export function MetricChart({
   const [localType, setLocalType] = useState<ChartType>(() => {
     try {
       const saved = window.localStorage.getItem(preferenceKey);
-      if (saved === "area" || saved === "line" || saved === "bar" || saved === "stat")
-        return saved;
+      if (saved === "area" || saved === "line" || saved === "bar" || saved === "stat") return saved;
     } catch {
       // Browser storage may be unavailable.
     }

@@ -1,4 +1,9 @@
+#[cfg(test)]
+mod api_tests;
 mod auth;
+mod dashboards;
+mod openapi;
+mod operations;
 mod queries;
 
 use anyhow::{ensure, Context, Result};
@@ -18,7 +23,6 @@ use bytes::Bytes;
 use pertisk_alerts::{AlertRule, AlertState, Heartbeat};
 use pertisk_common::*;
 use pertisk_storage::{Greptime, Metadata, Retention, TelemetryStore};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
@@ -53,6 +57,8 @@ pub struct App {
     pub retention: Retention,
     pub web_dir: PathBuf,
     pub alt_svc: Option<String>,
+    pub ext: Arc<operations::Extensions>,
+    pub content_lock: Arc<Mutex<()>>,
 }
 
 #[derive(Debug)]
@@ -169,10 +175,51 @@ async fn common_middleware(State(app): State<App>, req: Request, next: Next) -> 
         }
     }
 
+    let started = std::time::Instant::now();
+    let route = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|p| p.as_str().to_string())
+        .unwrap_or_else(|| "other".into());
+    let read_only_post = matches!(
+        path.as_str(),
+        "/api/v1/metrics/query"
+            | "/api/v1/metrics/promql"
+            | "/api/v1/performance"
+            | "/api/v1/logs/search"
+            | "/api/v1/logs/context"
+    );
+    let mutating = path.starts_with("/api/")
+        && !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS)
+        && !read_only_post
+        && !(path == "/api/v1/backups" && method == Method::POST);
+
     let mut response = match response {
         Some(r) => r,
+        None if mutating => match app.metadata.gate.try_enter_now() {
+            Ok(_guard) => {
+                let gate = app.metadata.gate.clone();
+                gate.within(next.run(req)).await
+            }
+            Err(_) => {
+                if path == "/api/v1/ingest" {
+                    app.ext.rejected_batches.fetch_add(1, Ordering::Relaxed);
+                }
+                ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "backup_in_progress",
+                    "writes are temporarily paused for a backup",
+                )
+                .into_response()
+            }
+        },
         None => next.run(req).await,
     };
+    app.ext
+        .stats
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .record(&route, response.status().as_u16(), started.elapsed());
 
     if path.starts_with("/api/") && response.status().is_client_error()
         || response.status().is_server_error()
@@ -256,33 +303,49 @@ async fn ingest(State(app): State<App>, headers: HeaderMap, body: Bytes) -> ApiR
     batch
         .validate_and_bind(&cluster)
         .map_err(|e| ApiError::bad(&e.to_string()))?;
-    if let Some(free) = disk_free(&app.data_dir) {
-        if free < 256 * 1024 * 1024 {
-            return Err(ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "disk_full",
-                "server disk space is low",
-            ));
-        }
+    if let Err(e) = operations::check_disk(&app) {
+        app.ext.rejected_batches.fetch_add(1, Ordering::Relaxed);
+        return Err(e);
     }
-    app.storage.write(&batch).await.map_err(ApiError::storage)?;
+    if let Err(e) = app.storage.write(&batch).await {
+        app.ext.failed_batches.fetch_add(1, Ordering::Relaxed);
+        return Err(ApiError::storage(e));
+    }
     app.ingested
         .fetch_add(batch.len() as u64, Ordering::Relaxed);
+    let now = now_ms();
+    let expired = |timestamps: Vec<i64>, days: u64| {
+        timestamps
+            .into_iter()
+            .filter(|ts| *ts < now - days as i64 * 86_400_000)
+            .count() as u64
+    };
+    let expired_count = expired(
+        batch.logs.iter().map(|l| l.timestamp).collect(),
+        app.retention.logs_days,
+    ) + expired(
+        batch.metrics.iter().map(|m| m.timestamp).collect(),
+        app.retention.metrics_days,
+    ) + expired(
+        batch.events.iter().map(|e| e.timestamp).collect(),
+        app.retention.events_days,
+    );
+    app.ext
+        .expired_records
+        .fetch_add(expired_count, Ordering::Relaxed);
+    app.ext
+        .ingested_logs
+        .fetch_add(batch.logs.len() as u64, Ordering::Relaxed);
+    app.ext
+        .ingested_metrics
+        .fetch_add(batch.metrics.len() as u64, Ordering::Relaxed);
+    app.ext
+        .ingested_events
+        .fetch_add(batch.events.len() as u64, Ordering::Relaxed);
     for log in batch.logs {
         let _ = app.live.send(log);
     }
     Ok(Json(json!({"accepted":true,"batch_id":batch.batch_id})))
-}
-
-fn disk_free(path: &std::path::Path) -> Option<u64> {
-    let path = path.canonicalize().ok()?;
-    let disks = sysinfo::Disks::new_with_refreshed_list();
-    disks
-        .list()
-        .iter()
-        .filter(|d| path.starts_with(d.mount_point()))
-        .max_by_key(|d| d.mount_point().as_os_str().len())
-        .map(|d| d.available_space())
 }
 
 async fn heartbeat(
@@ -351,6 +414,19 @@ async fn resources(
     Ok(Json(json!(items)))
 }
 
+async fn deleted_resources(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let u = auth::current(&app, &headers)?;
+    let mut items: Vec<_> = app
+        .metadata
+        .list::<pertisk_common::ResourceRecord>("deleted_resources")?
+        .into_iter()
+        .map(|(_, r)| r)
+        .filter(|r| u.scope.allows(&r.resource))
+        .collect();
+    items.sort_by_key(|r| std::cmp::Reverse(r.details["deleted_at"].as_i64().unwrap_or(0)));
+    Ok(Json(json!(items)))
+}
+
 async fn resource(
     State(app): State<App>,
     headers: HeaderMap,
@@ -384,6 +460,7 @@ async fn stream_logs(State(app): State<App>, headers: HeaderMap) -> ApiResult<Re
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
+                        app.ext.stream_dropped.fetch_add(n, Ordering::Relaxed);
                         let event = Event::default().event("lagged").data(n.to_string());
                         let user = auth::current(&app, &headers).ok()?;
                         return Some((Ok(event), (rx, app, headers, user)));
@@ -396,78 +473,6 @@ async fn stream_logs(State(app): State<App>, headers: HeaderMap) -> ApiResult<Re
     Ok(Sse::new(stream)
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
         .into_response())
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Dashboard {
-    #[serde(default)]
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub metrics: Vec<String>,
-}
-
-async fn dashboards(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    auth::current(&app, &headers)?;
-    let items: Vec<Dashboard> = app
-        .metadata
-        .list::<Dashboard>("dashboards")?
-        .into_iter()
-        .map(|(_, d)| d)
-        .collect();
-    Ok(Json(json!(items)))
-}
-
-fn validate_dashboard(d: &Dashboard) -> ApiResult<()> {
-    if d.name.trim().is_empty() || d.name.len() > 200 || d.metrics.len() > 24 {
-        return Err(ApiError::bad(
-            "dashboard requires a name and at most 24 metrics",
-        ));
-    }
-    Ok(())
-}
-
-async fn create_dashboard(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Json(mut d): Json<Dashboard>,
-) -> ApiResult<Json<Dashboard>> {
-    let u = auth::editor(&app, &headers)?;
-    validate_dashboard(&d)?;
-    d.id = uuid::Uuid::new_v4().to_string();
-    app.metadata.put("dashboards", &d.id, &d)?;
-    auth::audit(&app, &u.username, &format!("create dashboard {}", d.id))?;
-    Ok(Json(d))
-}
-
-async fn update_dashboard(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Json(mut d): Json<Dashboard>,
-) -> ApiResult<Json<Dashboard>> {
-    let u = auth::editor(&app, &headers)?;
-    validate_dashboard(&d)?;
-    if app.metadata.get::<Dashboard>("dashboards", &id)?.is_none() {
-        return Err(ApiError::not_found());
-    }
-    d.id = id;
-    app.metadata.put("dashboards", &d.id, &d)?;
-    auth::audit(&app, &u.username, &format!("update dashboard {}", d.id))?;
-    Ok(Json(d))
-}
-
-async fn delete_dashboard(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Value>> {
-    let u = auth::editor(&app, &headers)?;
-    if !app.metadata.delete("dashboards", &id)? {
-        return Err(ApiError::not_found());
-    }
-    auth::audit(&app, &u.username, &format!("delete dashboard {id}"))?;
-    Ok(Json(json!({"ok":true})))
 }
 
 fn alert_reader(app: &App, h: &HeaderMap) -> ApiResult<auth::User> {
@@ -554,6 +559,7 @@ async fn delete_alert(
         return Err(ApiError::not_found());
     }
     app.metadata.delete("alert_states", &id)?;
+    app.metadata.delete("alert_notifications", &id)?;
     auth::audit(&app, &u.username, &format!("delete alert {id}"))?;
     Ok(Json(json!({"ok":true})))
 }
@@ -648,12 +654,24 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))
         .route("/api/v1/users", get(auth::users).post(auth::create_user))
-        .route("/api/v1/users/{username}", delete(auth::delete_user))
+        .route(
+            "/api/v1/users/{username}",
+            put(auth::update_user).delete(auth::delete_user),
+        )
         .route("/api/v1/tokens", get(auth::tokens).post(auth::create_token))
+        .route(
+            "/api/v1/tokens/initial",
+            get(auth::initial_token).delete(auth::revoke_initial_token),
+        )
         .route("/api/v1/tokens/{id}", delete(auth::delete_token))
+        .route(
+            "/api/v1/users/{username}/sessions",
+            delete(auth::revoke_user_sessions),
+        )
         .route("/api/v1/ingest", post(ingest))
         .route("/api/v1/agents/heartbeat", post(heartbeat))
         .route("/api/v1/clusters", get(clusters))
+        .route("/api/v1/deleted-resources", get(deleted_resources))
         .route("/api/v1/resources/{kind}", get(resources))
         .route("/api/v1/resources/{kind}/{id}", get(resource))
         .route("/api/v1/metrics/query", post(queries::metrics))
@@ -662,11 +680,6 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/logs/search", post(queries::logs))
         .route("/api/v1/logs/stream", get(stream_logs))
         .route("/api/v1/events", get(queries::events))
-        .route("/api/v1/dashboards", get(dashboards).post(create_dashboard))
-        .route(
-            "/api/v1/dashboards/{id}",
-            put(update_dashboard).delete(delete_dashboard),
-        )
         .route("/api/v1/alerts", get(alerts).post(create_alert))
         .route("/api/v1/alerts/active", get(active_alerts))
         .route("/api/v1/alerts/history", get(alert_history))
@@ -675,6 +688,9 @@ pub fn router(app: App) -> Router {
             put(update_alert).delete(delete_alert),
         )
         .route("/api/v1/system", get(system))
+        .route("/api/v1/openapi.json", get(openapi::serve))
+        .merge(dashboards::routes())
+        .merge(operations::routes())
         .fallback(static_files)
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn_with_state(
@@ -731,8 +747,13 @@ async fn main() -> Result<()> {
         )
         .init();
     pertisk_common::transport::install_crypto();
-    let c = Config::load()?;
-    c.validate_keys(&[
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--generate-openapi"] {
+        println!("{}", openapi::render());
+        return Ok(());
+    }
+    let (c, command) = Config::load_with_command()?;
+    let mut allowed = vec![
         "LISTEN",
         "QUIC_LISTEN",
         "TLS_CERT",
@@ -750,7 +771,30 @@ async fn main() -> Result<()> {
         "LOG_RETENTION_DAYS",
         "METRIC_RETENTION_DAYS",
         "EVENT_RETENTION_DAYS",
-    ])?;
+        "GREPTIME_DATA_DIR",
+        "GREPTIME_RETRIES",
+        "GREPTIME_TIMEOUT_SECONDS",
+        "GREPTIME_USER_FILE",
+        "GREPTIME_PASSWORD_FILE",
+        "ROLLUP_RETENTION_DAYS",
+        "ROLLUP_INTERVAL_SECONDS",
+        "BACKUP_DIR",
+        "BACKUP_TIMEOUT_SECONDS",
+        "MIN_FREE_DISK_MB",
+        "METRICS_TOKEN",
+        "METRICS_TOKEN_FILE",
+    ];
+    allowed.extend_from_slice(pertisk_alerts::notify::CONFIG_KEYS);
+    c.validate_keys(&allowed)?;
+
+    if let Some((name, Some(path))) = &command {
+        if name == "verify-backup" {
+            let m = pertisk_storage::backup::verify(std::path::Path::new(path))?;
+            println!("{}", serde_json::to_string_pretty(&m)?);
+            return Ok(());
+        }
+    }
+
     let listen: SocketAddr = c
         .or("LISTEN", "127.0.0.1:8080")
         .parse()
@@ -768,6 +812,49 @@ async fn main() -> Result<()> {
         tls.is_some() || listen.ip().is_loopback(),
         "TLS is required when listening on a non-loopback address"
     );
+    let notifier = Arc::new(pertisk_alerts::notify::Notifier::from_config(&c)?);
+    let retries = match c.get("GREPTIME_RETRIES") {
+        Some(v) => v
+            .parse::<u32>()
+            .context("PERTISK_GREPTIME_RETRIES must be an integer between 0 and 10")?,
+        None => 3,
+    };
+    ensure!(
+        retries <= 10,
+        "PERTISK_GREPTIME_RETRIES must be between 0 and 10"
+    );
+    let timeout_seconds = c.number("GREPTIME_TIMEOUT_SECONDS", 20)?;
+    ensure!(
+        timeout_seconds <= 300,
+        "PERTISK_GREPTIME_TIMEOUT_SECONDS cannot exceed 300"
+    );
+    let rollup_days = c.number("ROLLUP_RETENTION_DAYS", 90)?;
+    ensure!(
+        rollup_days <= 3650,
+        "PERTISK_ROLLUP_RETENTION_DAYS cannot exceed 3650"
+    );
+    let rollup_interval = c.number("ROLLUP_INTERVAL_SECONDS", 60)?;
+    let backup_timeout = c.number("BACKUP_TIMEOUT_SECONDS", 30)?;
+    let min_free_mb = c.number("MIN_FREE_DISK_MB", 256)?;
+    let min_free_bytes = min_free_mb
+        .checked_mul(1024 * 1024)
+        .context("PERTISK_MIN_FREE_DISK_MB is too large")?;
+    let greptime_data_dir = c.get("GREPTIME_DATA_DIR").map(PathBuf::from);
+    if let Some(path) = &greptime_data_dir {
+        ensure!(
+            path.is_dir(),
+            "PERTISK_GREPTIME_DATA_DIR must be an existing directory: {}",
+            path.display()
+        );
+    }
+    let metrics_token = pertisk_alerts::notify::secret(&c, "METRICS_TOKEN")?;
+    if let Some(t) = &metrics_token {
+        ensure!(
+            t.len() >= 16,
+            "PERTISK_METRICS_TOKEN must contain at least 16 characters"
+        );
+    }
+
     let data_dir = PathBuf::from(c.or("DATA_DIR", ".data/server"));
     std::fs::create_dir_all(&data_dir)?;
     let metadata = Arc::new(Metadata::open(&data_dir.join("metadata.redb"))?);
@@ -786,18 +873,36 @@ async fn main() -> Result<()> {
         .all(|d| *d <= 3650),
         "retention cannot exceed 3650 days"
     );
-    let db_auth = match (c.get("GREPTIME_USER"), c.get("GREPTIME_PASSWORD")) {
+    let db_auth = match (
+        pertisk_alerts::notify::secret(&c, "GREPTIME_USER")?,
+        pertisk_alerts::notify::secret(&c, "GREPTIME_PASSWORD")?,
+    ) {
         (Some(u), Some(p)) => Some((u, p)),
         (None, None) => None,
         _ => anyhow::bail!(
             "PERTISK_GREPTIME_USER and PERTISK_GREPTIME_PASSWORD must be set together"
         ),
     };
-    let storage: Arc<dyn TelemetryStore> = Arc::new(Greptime::new(
+    let database = Arc::new(Greptime::with_options(
         &c.or("GREPTIME_URL", "http://127.0.0.1:4000"),
         db_auth,
         retention.clone(),
+        pertisk_storage::StorageOptions {
+            retries,
+            timeout_seconds,
+            rollup_days,
+        },
     )?);
+    database.attach_gate(metadata.gate.clone());
+    if let Some((name, Some(path))) = &command {
+        ensure!(name == "restore", "unknown command");
+        let manifest =
+            pertisk_storage::backup::restore(&database, &metadata, std::path::Path::new(path))
+                .await?;
+        println!("Restored backup {}", manifest.id);
+        return Ok(());
+    }
+    let storage: Arc<dyn TelemetryStore> = database.clone();
     if let Err(e) = storage.health().await {
         tracing::warn!("GreptimeDB is not ready; requests will retry: {e:#}");
     }
@@ -820,6 +925,16 @@ async fn main() -> Result<()> {
     };
     let cluster = c.or("CLUSTER_ID", "default");
     let (live, _) = broadcast::channel(1024);
+    let mut ext = operations::Extensions::new(&data_dir);
+    ext.greptime_data_dir = greptime_data_dir;
+    ext.backup_dir = c
+        .get("BACKUP_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir.join("backups"));
+    ext.min_free_bytes = min_free_bytes;
+    ext.backup_timeout = Duration::from_secs(backup_timeout);
+    ext.metrics_token = metrics_token;
+    ext.notifier = notifier.clone();
     let app = App {
         metadata: metadata.clone(),
         storage: storage.clone(),
@@ -842,6 +957,8 @@ async fn main() -> Result<()> {
         } else {
             None
         },
+        ext: Arc::new(ext),
+        content_lock: Arc::new(Mutex::new(())),
     };
     if c.flag("KUBERNETES")? {
         tokio::spawn(pertisk_kube_watcher::run(
@@ -850,14 +967,24 @@ async fn main() -> Result<()> {
             storage.clone(),
         ));
     }
-    let webhook = c.get("ALERT_WEBHOOK");
-    if let Some(w) = &webhook {
-        ensure!(
-            w.starts_with("https://") || w.starts_with("http://"),
-            "PERTISK_ALERT_WEBHOOK must be an HTTP or HTTPS URL"
-        );
-    }
-    tokio::spawn(pertisk_alerts::run(metadata, storage, webhook));
+    tokio::spawn(pertisk_alerts::run_with_notifier(
+        metadata, storage, notifier,
+    ));
+    let background_ext = app.ext.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = database.ensure_prom().await {
+                tracing::warn!("PromQL data migration failed: {e:#}");
+            }
+            if let Err(e) = database.run_rollups().await {
+                background_ext
+                    .rollup_failures
+                    .fetch_add(1, Ordering::Relaxed);
+                tracing::warn!("Metric rollup failed: {e:#}");
+            }
+            tokio::time::sleep(Duration::from_secs(rollup_interval)).await;
+        }
+    });
 
     let router = router(app);
     let listener = tokio::net::TcpListener::bind(listen).await?;

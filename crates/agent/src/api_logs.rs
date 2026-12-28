@@ -173,21 +173,20 @@ impl Decoder {
             },
         };
 
-        let occurrence;
-        match self.checkpoint.timestamp {
+        let occurrence = match self.checkpoint.timestamp {
             Some(last) if nanos < last => return,
             Some(last) if nanos == last => {
                 self.same_count += 1;
                 if self.same_count <= self.checkpoint.count {
                     return;
                 }
-                occurrence = self.same_count;
+                self.same_count
             }
             _ => {
                 self.same_count = 1;
-                occurrence = 1;
+                1
             }
-        }
+        };
         self.checkpoint.timestamp = Some(nanos);
         self.checkpoint.count = occurrence;
         self.entries.push(Entry {
@@ -385,5 +384,53 @@ mod tests {
         let (logs, _) = d.finish(&c, &o, true);
         assert_eq!(logs.len(), 1);
         assert_eq!(logs[0].message, "password=[REDACTED]");
+    }
+
+    #[tokio::test]
+    async fn fetches_kubernetes_api_logs_with_timestamp_cursor() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                requests.push(String::from_utf8_lossy(&buf[..n]).to_string());
+                let body = "2026-12-28T00:00:00Z hello\n";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+        let token = std::env::temp_dir().join(format!("pertisk-token-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&token, "test-token").unwrap();
+        let d = crate::Discovery {
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            base: format!("http://{addr}"),
+            token_path: token.to_string_lossy().into(),
+        };
+        let mut c = container();
+        c.resource.namespace = "default".into();
+        c.resource.pod = "web".into();
+        c.resource.container = "app".into();
+        let (logs, cp) = fetch(&d, &c, ApiCheckpoint::default(), false, &Options::default())
+            .await
+            .unwrap();
+        assert_eq!(logs.len(), 1);
+        let (logs, _) = fetch(&d, &c, cp, false, &Options::default()).await.unwrap();
+        assert!(logs.is_empty());
+        let requests = server.await.unwrap();
+        assert!(requests[0].starts_with("GET /api/v1/namespaces/default/pods/web/log?"));
+        assert!(requests[0].contains("timestamps=true"));
+        assert!(requests[1].contains("sinceTime="));
+        assert!(requests[0]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer test-token"));
+        std::fs::remove_file(token).unwrap();
     }
 }

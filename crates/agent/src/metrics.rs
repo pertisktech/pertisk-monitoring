@@ -646,6 +646,10 @@ fn entries(path: &Path) -> Vec<PathBuf> {
 pub fn parse_prometheus(text: &str, resource: &Resource, limit: usize) -> Vec<MetricRecord> {
     let mut types: BTreeMap<String, MetricType> = BTreeMap::new();
     let mut out = vec![];
+    let mut seen = std::collections::BTreeSet::new();
+    if limit == 0 {
+        return out;
+    }
     let timestamp = now_ms();
     for line in text.lines() {
         let line = line.trim();
@@ -682,7 +686,17 @@ pub fn parse_prometheus(text: &str, resource: &Resource, limit: usize) -> Vec<Me
         else {
             continue;
         };
-        if !value.is_finite() {
+        if !value.is_finite()
+            || name.is_empty()
+            || name.len() > 256
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b':')
+            || labels.len() > 64
+        {
+            continue;
+        }
+        if !seen.insert((name.to_string(), labels.clone())) {
             continue;
         }
         let base = name
@@ -794,5 +808,112 @@ invalid NaN
             75.0
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn collects_mapped_container_metrics_and_reports_missing_sensors() {
+        let dir = std::env::temp_dir().join(format!("pertisk-cg-{}", uuid::Uuid::new_v4()));
+        let proc = dir.join("proc");
+        let sys = dir.join("sys");
+        let cg = dir.join("cg");
+        let id = "a".repeat(64);
+        let container = cg
+            .join("kubepods.slice")
+            .join("kubepods-burstable.slice")
+            .join("kubepods-burstable-podabc_def.slice")
+            .join(format!("cri-containerd-{id}.scope"));
+        std::fs::create_dir_all(&container).unwrap();
+        std::fs::create_dir_all(proc.join("42/net")).unwrap();
+        std::fs::create_dir_all(sys.join("devices/system/cpu/cpu0/cpufreq")).unwrap();
+        std::fs::write(proc.join("stat"), "cpu 100 0 0 100 0 0 0 0\n").unwrap();
+        std::fs::write(
+            proc.join("meminfo"),
+            "MemTotal: 1000 kB\nMemAvailable: 250 kB\nCached: 100 kB\nBuffers: 20 kB\n",
+        )
+        .unwrap();
+        std::fs::write(
+            sys.join("devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"),
+            "2000000",
+        )
+        .unwrap();
+        std::fs::write(container.join("memory.current"), "1000").unwrap();
+        std::fs::write(container.join("memory.stat"), "inactive_file 200\n").unwrap();
+        std::fs::write(container.join("cpu.stat"), "usage_usec 100\n").unwrap();
+        std::fs::write(
+            container.join("io.stat"),
+            "8:0 rbytes=10 wbytes=20 rios=1 wios=2\n",
+        )
+        .unwrap();
+        std::fs::write(container.join("memory.events"), "oom 1\noom_kill 1\n").unwrap();
+        std::fs::write(container.join("cgroup.procs"), "42\n").unwrap();
+        std::fs::write(
+            proc.join("42/net/dev"),
+            "eth0: 1 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0\n",
+        )
+        .unwrap();
+
+        let pods = vec![serde_json::json!({
+            "metadata":{"name":"web","namespace":"default","uid":"abc-def"},
+            "status":{"containerStatuses":[{"name":"app","containerID":format!("containerd://{id}")}]}
+        })];
+        let mut c = Collector::new(
+            proc.to_str().unwrap(),
+            sys.to_str().unwrap(),
+            cg.to_str().unwrap(),
+            Resource::default(),
+        );
+        c.set_pods(&pods);
+        let first = c.collect();
+        let find = |items: &[MetricRecord], name: &str| -> MetricRecord {
+            items.iter().find(|m| m.name == name).unwrap().clone()
+        };
+        let mem = find(&first, "container_memory_usage_bytes");
+        assert_eq!(mem.resource.pod, "web");
+        assert_eq!(mem.resource.container, "app");
+        assert_eq!(
+            find(&first, "container_memory_working_set_bytes").value,
+            800.0
+        );
+        assert_eq!(
+            find(&first, "node_cpu_frequency_hertz").value,
+            2_000_000_000.0
+        );
+        assert_eq!(
+            find(&first, "node_memory_cache_bytes").value,
+            120.0 * 1024.0
+        );
+        assert_eq!(find(&first, "pod_network_available").value, 1.0);
+        let sensors: Vec<_> = first
+            .iter()
+            .filter(|m| m.name == "node_sensor_available")
+            .collect();
+        assert!(sensors
+            .iter()
+            .any(|m| m.labels["sensor"] == "temperature" && m.value == 0.0));
+
+        std::fs::write(
+            container.join("io.stat"),
+            "8:0 rbytes=110 wbytes=220 rios=3 wios=4\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(sys.join("class/hwmon/hwmon0")).unwrap();
+        std::fs::write(sys.join("class/hwmon/hwmon0/name"), "core").unwrap();
+        std::fs::write(sys.join("class/hwmon/hwmon0/temp1_input"), "45000").unwrap();
+        let second = c.collect();
+        assert!(find(&second, "container_disk_read_bytes_per_second").value > 0.0);
+        assert_eq!(find(&second, "node_temperature_celsius").value, 45.0);
+        assert!(second.iter().any(|m| m.name == "node_sensor_available"
+            && m.labels["sensor"] == "temperature"
+            && m.value == 1.0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn limits_prometheus_cardinality() {
+        let text = "a 1\na 1\nb 2\nc 3\n";
+        assert!(parse_prometheus(text, &Resource::default(), 0).is_empty());
+        let m = parse_prometheus(text, &Resource::default(), 2);
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[1].name, "b");
     }
 }

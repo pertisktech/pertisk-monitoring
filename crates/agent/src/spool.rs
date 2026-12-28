@@ -322,3 +322,104 @@ pub async fn deliver(client: &TransportClient, batch: &Batch) -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir() -> PathBuf {
+        std::env::temp_dir().join(format!("pertisk-spool-test-{}", uuid::Uuid::new_v4()))
+    }
+
+    fn batch(message: &str) -> Batch {
+        Batch {
+            logs: vec![LogRecord {
+                timestamp: now_ms(),
+                record_id: message.into(),
+                message: message.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn retries_same_batch_and_skips_corrupt_or_missing_files() {
+        let d = dir();
+        let mut s = Spool::open(d.clone(), 1024 * 1024).unwrap();
+        let a = batch("a");
+        let b = batch("b");
+        s.push(&a).unwrap();
+        s.push(&b).unwrap();
+
+        let mut attempted = Vec::new();
+        let result = s
+            .flush_with(|batch| {
+                attempted.push(batch.batch_id.clone());
+                async { anyhow::bail!("server unavailable") }
+            })
+            .await;
+        assert!(result.is_err());
+        assert_eq!(attempted, vec![a.batch_id.clone()]);
+        assert_eq!(s.files().unwrap().len(), 2);
+
+        let corrupt = d.join(format!("{:020}.batch", 100));
+        fs::write(&corrupt, b"broken").unwrap();
+        let mut delivered = Vec::new();
+        s.flush_with(|batch| {
+            delivered.push(batch.batch_id.clone());
+            async { Ok(()) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(delivered, vec![a.batch_id, b.batch_id]);
+        assert!(s.files().unwrap().is_empty());
+        assert_eq!(s.stats.dropped, 1);
+
+        s.push(&batch("c")).unwrap();
+        s.push(&batch("d")).unwrap();
+        let files = s.files().unwrap();
+        let second = files[1].clone();
+        let mut count = 0;
+        s.flush_with(|_| {
+            count += 1;
+            let _ = fs::remove_file(&second);
+            async { Ok(()) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(count, 1);
+        drop(s);
+
+        let s = Spool::open(d.clone(), 1024 * 1024).unwrap();
+        assert_eq!(s.stats.dropped, 1);
+        drop(s);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn enforces_reduced_limits_and_exclusive_access() {
+        let d = dir();
+        let a = batch("a");
+        let size = serde_json::to_vec(&a).unwrap().len() as u64;
+        {
+            let mut s = Spool::open(d.clone(), size * 3).unwrap();
+            s.push(&a).unwrap();
+            s.push(&a).unwrap();
+            s.push(&a).unwrap();
+            assert!(Spool::open(d.clone(), size * 3).is_err());
+        }
+        fs::write(d.join(".tmp-interrupted"), b"partial").unwrap();
+        let mut s = Spool::open(d.clone(), size).unwrap();
+        assert_eq!(s.files().unwrap().len(), 1);
+        assert!(s.size().unwrap() <= size);
+        assert_eq!(s.stats.dropped, 2);
+        assert!(!d.join(".tmp-interrupted").exists());
+
+        s.push(&batch(&"x".repeat(size as usize * 2))).unwrap();
+        assert_eq!(s.stats.dropped, 3);
+        assert!(s.size().unwrap() <= size);
+        drop(s);
+        fs::remove_dir_all(d).unwrap();
+    }
+}

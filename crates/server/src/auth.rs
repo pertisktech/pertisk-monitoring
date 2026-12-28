@@ -137,6 +137,13 @@ pub fn agent_cluster(app: &App, headers: &HeaderMap) -> ApiResult<String> {
         .ok_or_else(ApiError::unauthorized)?;
     if let Some(initial) = &app.ingest_token {
         if equal(token, initial) {
+            if app
+                .metadata
+                .get::<bool>("revoked_credentials", &hash(initial))?
+                .unwrap_or(false)
+            {
+                return Err(ApiError::unauthorized());
+            }
             return Ok(app.cluster.clone());
         }
     }
@@ -293,25 +300,44 @@ pub async fn login(State(app): State<App>, Json(c): Json<Credentials>) -> ApiRes
         .as_ref()
         .map(|u| u.password_hash.clone())
         .unwrap_or_else(|| app.dummy_password.clone());
+    let username = c.username.clone();
     let valid = tokio::task::spawn_blocking(move || verify_password(&c.password, &encoded))
         .await
         .map_err(|e| ApiError::internal(e.into()))?;
+    let _guard = app.auth_lock.lock().await;
+    // Recheck the account in case it changed while the password was being verified.
+    let user = match user {
+        Some(u) => app
+            .metadata
+            .get::<User>("users", &u.username)?
+            .filter(|current| current.password_hash == u.password_hash),
+        None => None,
+    };
     match user {
         Some(u) if valid => {
             audit(&app, &u.username, "sign in")?;
             create_session(&app, &u)
         }
-        _ => Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "invalid username or password",
-        )),
+        _ => {
+            let actor: String = username.chars().take(64).collect();
+            audit(&app, &actor, "failed sign in")?;
+            Err(ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "invalid username or password",
+            ))
+        }
     }
 }
 
 pub async fn logout(State(app): State<App>, headers: HeaderMap) -> ApiResult<Response> {
     if let Some(t) = session_token(&headers) {
-        app.metadata.delete("sessions", &hash(t))?;
+        let key = hash(t);
+        let session: Option<Session> = app.metadata.get("sessions", &key)?;
+        app.metadata.delete("sessions", &key)?;
+        if let Some(s) = session {
+            audit(&app, &s.username, "sign out")?;
+        }
     }
     let mut r = Json(json!({"ok": true})).into_response();
     r.headers_mut()
@@ -461,4 +487,123 @@ pub fn initial_setup_token(dir: &std::path::Path, configured: Option<String>) ->
     };
     write_private(&path, token.as_bytes())?;
     Ok(token)
+}
+
+#[derive(Deserialize)]
+pub struct UpdateUser {
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    scope: Option<Scope>,
+    #[serde(default)]
+    password: Option<String>,
+}
+
+fn revoke_sessions(app: &App, username: &str) -> ApiResult<usize> {
+    let mut count = 0;
+    for (k, s) in app.metadata.list::<Session>("sessions")? {
+        if s.username == username && app.metadata.delete("sessions", &k)? {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+pub async fn update_user(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(username): Path<String>,
+    Json(c): Json<UpdateUser>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let a = admin(&app, &headers)?;
+    let _guard = app.auth_lock.lock().await;
+    let mut u: User = app
+        .metadata
+        .get("users", &username)?
+        .ok_or_else(ApiError::not_found)?;
+    if let Some(role) = c.role {
+        if !matches!(role.as_str(), "admin" | "editor" | "viewer") {
+            return Err(ApiError::bad("invalid role"));
+        }
+        u.role = role;
+    }
+    if let Some(scope) = c.scope {
+        u.scope = scope;
+    }
+    if u.role == "admin" && !u.unrestricted() {
+        return Err(ApiError::bad(
+            "administrators must have unrestricted access",
+        ));
+    }
+    if a.username == username && u.role != "admin" {
+        return Err(ApiError::bad(
+            "you cannot remove your own administrator role",
+        ));
+    }
+    if let Some(password) = c.password {
+        u.password_hash = tokio::task::spawn_blocking(move || password_hash(&password))
+            .await
+            .map_err(|e| ApiError::internal(e.into()))?
+            .map_err(|e| ApiError::bad(&e.to_string()))?;
+    }
+    app.metadata.put("users", &username, &u)?;
+    if a.username != username {
+        revoke_sessions(&app, &username)?;
+    }
+    audit(
+        &app,
+        &a.username,
+        &format!("update user {username}: role {}", u.role),
+    )?;
+    Ok(Json(u.public()))
+}
+
+pub async fn revoke_user_sessions(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(username): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let a = admin(&app, &headers)?;
+    let _guard = app.auth_lock.lock().await;
+    if app.metadata.get::<User>("users", &username)?.is_none() {
+        return Err(ApiError::not_found());
+    }
+    let count = revoke_sessions(&app, &username)?;
+    audit(
+        &app,
+        &a.username,
+        &format!("revoke sessions for user {username}"),
+    )?;
+    Ok(Json(json!({"ok":true,"revoked":count})))
+}
+
+pub async fn initial_token(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> ApiResult<Json<serde_json::Value>> {
+    admin(&app, &headers)?;
+    let revoked = match &app.ingest_token {
+        Some(t) => app
+            .metadata
+            .get::<bool>("revoked_credentials", &hash(t))?
+            .unwrap_or(false),
+        None => false,
+    };
+    Ok(Json(json!({
+        "configured": app.ingest_token.is_some(),
+        "revoked": revoked,
+        "cluster_id": app.cluster
+    })))
+}
+
+pub async fn revoke_initial_token(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> ApiResult<Json<serde_json::Value>> {
+    let a = admin(&app, &headers)?;
+    let token = app.ingest_token.as_ref().ok_or_else(ApiError::not_found)?;
+    app.metadata
+        .put("revoked_credentials", &hash(token), &true)?;
+    audit(&app, &a.username, "revoke initial ingestion token")?;
+    Ok(Json(json!({"ok":true})))
 }

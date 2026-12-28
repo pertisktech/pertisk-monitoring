@@ -62,10 +62,9 @@ impl Mapping {
         for component in path.components().rev() {
             let c = component.as_os_str().to_string_lossy();
             let c = normalize(&c);
-            if let Some(pos) = c.rfind("pod") {
+            {
                 // systemd names contain prefixes such as kubepods-burstable-pod<uid>.
                 for (idx, _) in c.match_indices("pod") {
-                    let _ = pos;
                     let candidate = c[idx + 3..].trim_end_matches(".slice");
                     if let Some(r) = self.pods.get(candidate) {
                         let mut r = r.clone();

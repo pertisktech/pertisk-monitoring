@@ -399,10 +399,7 @@ pub async fn restore(db: &Greptime, metadata: &Metadata, dir: &Path) -> Result<M
             .sql(&format!("SELECT COUNT(*) FROM {}", table.name))
             .await?;
         ensure!(
-            rows.first()
-                .and_then(|r| r.first())
-                .and_then(Value::as_i64)
-                == Some(0),
+            rows.first().and_then(|r| r.first()).and_then(Value::as_i64) == Some(0),
             "restore requires an empty telemetry database; {} contains data",
             table.name
         );

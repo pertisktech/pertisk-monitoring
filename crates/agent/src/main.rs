@@ -442,6 +442,8 @@ async fn main() -> Result<()> {
                             .map(|g| g.path.to_string_lossy().to_string())
                             .collect();
                         let missing = tailer.retained_missing(&present);
+                        let mut returned_to_files = std::collections::BTreeSet::new();
+                        let mut unfinished = std::collections::BTreeSet::new();
                         for g in groups.iter().chain(missing.iter()) {
                             let key = g.path.to_string_lossy().to_string();
                             let logical = logs::resource_for(&g.path, &node, &cluster);
@@ -452,12 +454,7 @@ async fn main() -> Result<()> {
                                 .and_then(|a| a.timestamp)
                                 .map(|t| t / 1_000_000);
                             for _ in 0..8 {
-                                match tailer.step(
-                                    g,
-                                    checkpoints.files.get(&key),
-                                    &node,
-                                    &cluster,
-                                ) {
+                                match tailer.step(g, checkpoints.files.get(&key), &node, &cluster) {
                                     Ok(mut step) => {
                                         if let Some(cutoff) = api_cutoff {
                                             step.records.retain(|r| r.timestamp > cutoff);
@@ -486,9 +483,14 @@ async fn main() -> Result<()> {
                                         if changed {
                                             save_checkpoints(&checkpoint_path, &checkpoints)?;
                                         }
+                                        if api_cutoff.is_some() && !step.more {
+                                            returned_to_files.insert(api_key.clone());
+                                        }
                                         if !step.more {
+                                            unfinished.remove(&key);
                                             break;
                                         }
+                                        unfinished.insert(key.clone());
                                     }
                                     Err(e) => {
                                         if is_not_found(&e) {
@@ -507,17 +509,25 @@ async fn main() -> Result<()> {
                                 }
                             }
                         }
-                        let stale: Vec<String> = checkpoints
-                            .files
-                            .keys()
-                            .filter(|k| !present.contains(*k))
-                            .cloned()
-                            .collect();
-                        if !stale.is_empty() {
-                            for k in stale {
-                                checkpoints.files.remove(&k);
-                                tailer.forget(&k);
-                            }
+                        let stale: Vec<String> = if log_path.exists() {
+                            checkpoints
+                                .files
+                                .keys()
+                                .filter(|k| !present.contains(*k) && !unfinished.contains(*k))
+                                .cloned()
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        let mut changed = !stale.is_empty();
+                        for k in stale {
+                            checkpoints.files.remove(&k);
+                            tailer.forget(&k);
+                        }
+                        for k in returned_to_files {
+                            changed |= checkpoints.api.remove(&k).is_some();
+                        }
+                        if changed {
                             save_checkpoints(&checkpoint_path, &checkpoints)?;
                         }
                     }

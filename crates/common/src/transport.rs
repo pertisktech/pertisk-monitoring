@@ -410,3 +410,39 @@ fn check_result(r: SendResult) -> Result<SendResult> {
     }
     Ok(r)
 }
+
+/// Read a bounded, newline-delimited chunk from a streaming response.
+pub async fn read_stream_line<R>(
+    reader: std::pin::Pin<&mut R>,
+    buffer: &mut Vec<u8>,
+) -> std::io::Result<bool>
+where
+    R: futures::AsyncBufRead + ?Sized,
+{
+    let mut reader = reader;
+    std::future::poll_fn(|cx| loop {
+        let available = match reader.as_mut().poll_fill_buf(cx) {
+            std::task::Poll::Ready(Ok(v)) => v,
+            std::task::Poll::Ready(Err(e)) => return std::task::Poll::Ready(Err(e)),
+            std::task::Poll::Pending => return std::task::Poll::Pending,
+        };
+        if available.is_empty() {
+            return std::task::Poll::Ready(Ok(!buffer.is_empty()));
+        }
+        if let Some(end) = available.iter().position(|b| *b == b'\n') {
+            buffer.extend_from_slice(&available[..end]);
+            reader.as_mut().consume(end + 1);
+            return std::task::Poll::Ready(Ok(true));
+        }
+        let len = available.len();
+        buffer.extend_from_slice(available);
+        reader.as_mut().consume(len);
+        if buffer.len() > 8 * 1024 * 1024 {
+            return std::task::Poll::Ready(Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "streaming response line exceeds 8 MiB",
+            )));
+        }
+    })
+    .await
+}
