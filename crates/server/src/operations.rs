@@ -452,7 +452,7 @@ async fn stats_snapshot(app: &App) -> ApiResult<Value> {
         })
     });
     Ok(json!({
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": pertisk_common::VERSION,
         "uptime_seconds": uptime,
         "database": if database_healthy {"connected"} else {"unavailable"},
         "ingestion": {

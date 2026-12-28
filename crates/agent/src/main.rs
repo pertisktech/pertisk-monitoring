@@ -636,7 +636,7 @@ async fn main() -> Result<()> {
             let heartbeat = serde_json::json!({
                 "cluster_id":cluster,
                 "node":node,
-                "version":env!("CARGO_PKG_VERSION"),
+                "version":pertisk_common::VERSION,
                 "timestamp":now_ms(),
                 "dropped":spool.stats.dropped,
                 "dropped_batches":spool.stats.dropped_batches,

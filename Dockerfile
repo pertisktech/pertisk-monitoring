@@ -5,7 +5,8 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY web/ ./
-RUN npm run build && test -f dist/index.html
+ARG VERSION=dev
+RUN PERTISK_BUILD_VERSION="$VERSION" npm run build && test -f dist/index.html
 
 FROM --platform=$BUILDPLATFORM rust:1-trixie AS rust
 WORKDIR /src
@@ -27,6 +28,8 @@ RUN set -eux; \
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ ./crates/
 ARG CARGO_BUILD_JOBS
+ARG VERSION=dev
+ENV PERTISK_BUILD_VERSION=$VERSION
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=pertisk-target-${TARGETARCH},target=/src/target,sharing=locked \

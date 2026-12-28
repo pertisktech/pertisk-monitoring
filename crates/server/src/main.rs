@@ -588,7 +588,7 @@ async fn system(State(app): State<App>, h: HeaderMap) -> ApiResult<Json<Value>> 
         .collect();
     let healthy = app.storage.health().await.is_ok();
     let mut result = json!({
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": pertisk_common::VERSION,
         "database": if healthy {"connected"} else {"unavailable"},
         "agents": agents,
         "http3": app.alt_svc.is_some(),

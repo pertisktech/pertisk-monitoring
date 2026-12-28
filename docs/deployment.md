@@ -327,6 +327,8 @@ helm --kubeconfig "$MONITORING_KUBECONFIG" --kube-context "$MONITORING_CONTEXT" 
   --version "$VERSION" --namespace pertisk-monitoring --create-namespace
 ```
 
+The dashboard, server, and agents report the version embedded when they are built. Release images embed the version from the Git tag that triggered the release. Local builds detect the current Git release tag, and `PERTISK_BUILD_VERSION` can override it.
+
 To build and package locally, the Make targets and build scripts use the highest release tag reachable from the current Git commit. Both `0.1.2` and `v0.1.2` produce version `0.1.2`. If multiple release tags point to the same commit, the highest version is selected. Pass `VERSION=...` to override the detected version.
 
 ```sh

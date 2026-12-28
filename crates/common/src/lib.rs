@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 
+pub const VERSION: &str = env!("PERTISK_VERSION");
 pub const SCHEMA_VERSION: u32 = 1;
 pub const MAX_BODY: usize = 4 * 1024 * 1024;
 
