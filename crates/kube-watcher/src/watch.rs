@@ -417,7 +417,7 @@ pub(super) async fn watch_kind(
                 .await
                 .context("Kubernetes watch connection timed out")?
                 .map_err(classify)?;
-            let mut stream = Box::pin(stream);
+            let mut stream = std::pin::pin!(stream);
             with_state(&shared, |s| {
                 s.set_health(kind, Health::Connected);
                 Ok(())
