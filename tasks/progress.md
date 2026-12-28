@@ -45,6 +45,8 @@ Status: all planned features are implemented. Final release verification remains
 - `scripts/test-endurance.py` passed a local 15-minute endurance test using release binaries on macOS, with GreptimeDB limited to 1 CPU and 2 GiB and synchronous WAL writes enabled. It stored 1,804,495 records at 2,004.9 records per second: 599,500 logs, 1,199,000 metrics, and 5,995 events. Ingestion during the load phases required no retries. All 2,110 concurrent queries outside planned crashes succeeded; p95 latency was 216.2 ms for logs, 406.6 ms for metrics, and 44.1 ms for events. The live stream received 601,600 logs without lag. Both the HTTP/3 and HTTPS agents delivered all 952 generated log messages each, without duplicates or dropped records.
 - The endurance test forcibly stopped the server, then the database, and finally both. Recovery and verification took 3.55, 3.45, and 29.36 seconds respectively. Every acknowledged batch remained without duplicates, including after replaying batches, and the administrator session and saved dashboard persisted. Metric rollups accounted for all 1,199,000 metrics. Sampled peak memory was 68.8 MiB for the server, 656.1 MiB for GreptimeDB, and 27.9 MiB for either agent. GreptimeDB memory generally increased as data accumulated.
 
+- Firefox and WebKit each passed 40 page checks on the local kind cluster across all ten dashboard pages, desktop and mobile viewports, and dark and light themes. Log searches, empty search results, and theme persistence passed. WebKit ran on macOS. Firefox failed to launch on macOS because of a local browser startup problem, so the Firefox tests ran in the Playwright 1.58.2 Linux container.
+
 ## Lab cluster deployment
 
 - The `pertisk-monitoring` release runs in namespace `pertisk-monitoring` on `lab-ha-13900hx`, using `deploy/lab-ha-13900hx-values.yaml`. The server, GreptimeDB, and agents on all six nodes are ready.
@@ -65,13 +67,14 @@ Status: all planned features are implemented. Final release verification remains
 ## Published release
 
 - The `0.1.0` tag published a [GitHub release](https://github.com/pertisktech/pertisk-monitoring/releases/tag/0.1.0), a multi-architecture linux/amd64 and linux/arm64 image, and Helm chart 0.1.0. Downloaded release files match their SHA-256 checksums, and the binary archives contain the expected architectures and dashboard.
-- The earlier lab chart remains published as version 0.1.1. Install 0.1.0 explicitly, or publish 0.1.2 or later for subsequent releases.
+- The earlier lab chart remains published as version 0.1.1.
+- Helm chart 0.1.2 is the latest published chart and uses the multi-architecture linux/amd64 and linux/arm64 image 0.1.2. A dry run of `scripts/deploy-lab.py` preserved the existing lab storage nodes and ingress settings. The lab cluster still runs 0.1.0.
 
 ## Remaining release checks
 
 1. If needed, run an endurance test lasting several hours or at the maximum target ingestion rate, and repeat disk exhaustion testing on a physical disk. The 15-minute endurance test at 2,000 records per second and the bounded filesystem tests passed.
 2. Create the initial administrator on the lab dashboard and verify authenticated dashboard views through the ingress.
-3. Publish the next release as 0.1.2 or later so that the default Helm installation selects a multi-architecture release.
+3. Optionally upgrade the lab cluster from 0.1.0 to the published 0.1.2 release.
 
 ## Confirmed decisions
 
