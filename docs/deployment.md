@@ -100,7 +100,7 @@ python3 scripts/deploy-lab.py --kubeconfig /Users/nat/.kube/lab-ha-13900hx.yaml
 
 If pertisk-kos retains removed containers, volumes, mounts, or probes during an upgrade, the script recreates the affected workload controllers. Data in host directories is preserved.
 
-Pass `-f custom-values.yaml` to configure ingress or other cluster-specific settings. Use `--version` to select a different published chart or `--chart deploy/helm/pertisk-monitoring` to deploy the local chart. The script uses host directories because these lab clusters do not provision volumes through their NFS StorageClass. If an existing installation stores data in PVCs, copy that data to the host directories before switching.
+Pass `-f custom-values.yaml` to configure ingress or other cluster-specific settings. Use `--version` to select a different published chart or `--chart deploy/helm/pertisk-monitoring` to deploy the local chart. The script uses dynamic NFS volumes from the `nfs-client` StorageClass for new installations and preserves the existing storage type during upgrades. Copy existing data before switching between host directories and PVCs.
 
 ### Credentials and TLS
 

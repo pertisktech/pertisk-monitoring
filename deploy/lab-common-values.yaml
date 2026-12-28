@@ -14,11 +14,12 @@ server:
   nodeSelector:
     kubernetes.io/os: linux
   persistence:
-    type: hostPath
+    type: pvc
+    storageClass: nfs-client
     hostPath:
       path: /var/lib/pertisk-monitoring/server
       node: ""
-    preparePermissions: true
+    preparePermissions: false
     prepareImage: greptime/greptimedb:v1.3.3
   resources:
     requests:
@@ -33,7 +34,8 @@ greptimedb:
   diskMonitor:
     enabled: true
   persistence:
-    type: hostPath
+    type: pvc
+    storageClass: nfs-client
     hostPath:
       path: /var/lib/pertisk-monitoring/greptimedb
       node: ""

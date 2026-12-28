@@ -286,7 +286,29 @@ def main():
                             raise RuntimeError(f"Cannot determine the existing storage node for {component}")
                         if node_name not in by_name:
                             raise RuntimeError(f"Existing storage node {node_name} for {component} was not found")
-                        values[component]["persistence"]["hostPath"]["path"] = volume["hostPath"]["path"]
+                        persistence = values[component]["persistence"]
+                        persistence["type"] = "hostPath"
+                        persistence["hostPath"]["path"] = volume["hostPath"]["path"]
+                        previous = existing.get(component, {}).get("persistence", {})
+                        persistence["preparePermissions"] = previous.get("preparePermissions", component == "server")
+                        persistence.pop("storageClass", None)
+                    elif volume.get("name") == "data" and "persistentVolumeClaim" in volume:
+                        claim = volume["persistentVolumeClaim"]["claimName"]
+                        previous = existing.get(component, {}).get("persistence", {})
+                        pvc = get("persistentvolumeclaim", claim, args.namespace, optional=True) or {}
+                        persistence = values[component]["persistence"]
+                        persistence["type"] = "pvc"
+                        persistence["storageClass"] = (
+                            pvc.get("spec", {}).get("storageClassName")
+                            or previous.get("storageClass")
+                            or ""
+                        )
+                        persistence["preparePermissions"] = previous.get("preparePermissions", False)
+                        if previous.get("existingClaim"):
+                            persistence["existingClaim"] = previous["existingClaim"]
+                        if previous.get("size"):
+                            persistence["size"] = previous["size"]
+                        node_name = spec.get("nodeSelector", {}).get("kubernetes.io/hostname")
                     elif volume.get("name") == "data" and "nfs" in volume:
                         raise RuntimeError(f"{component} currently uses NFS; migrate its data before switching storage")
             if not node_name:
@@ -447,7 +469,8 @@ def main():
             finally:
                 current = get(kind.lower(), name, args.namespace, optional=True)
                 if current is None:
-                    restored = run(namespace + ["apply", "-f", path], check=False)
+                    # The pertisk-kos kubectl apply command uses the namespace in the manifest.
+                    restored = run(kubectl + ["apply", "-f", path], check=False)
                     if restored.returncode:
                         recovery = Path(tempfile.gettempdir()) / f"{args.namespace}-{name}-recovery.json"
                         recovery.write_text(path.read_text())
